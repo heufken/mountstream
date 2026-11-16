@@ -1,0 +1,739 @@
+// Archive · public/player.js · added in M6
+(function () {
+  'use strict';
+
+  const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const SAVE_MS = 5000;
+  const SEEN_AT = 0.9;
+  const ERROR_TEXT = {
+    1: 'Playback was aborted.',
+    2: 'The file could not be read.',
+    3: 'The browser cannot decode this file.',
+    4: 'This file format is not supported.',
+  };
+
+  let root = null;
+  let stage = null;
+  let video = null;
+  let msg = null;
+  let msgText = null;
+  let msgActions = null;
+  let titleEl = null;
+  let queueEl = null;
+  let detailsEl = null;
+  let detailsBody = null;
+  let playBtn = null;
+  let muteBtn = null;
+  let seekEl = null;
+  let timeEl = null;
+  let speedBtn = null;
+  let pipBtn = null;
+  let fullBtn = null;
+  let prevBtn = null;
+  let nextBtn = null;
+  let revealBtn = null;
+  let vlcBtn = null;
+  let volEl = null;
+  let autoEl = null;
+  let noteEl = null;
+
+  let queue = [];
+  let index = -1;
+  let current = null;
+  let copyIndex = -1;
+  let item = null;
+  let stateItems = Object.create(null);
+  let prefs = {};
+  let duration = 0;
+  let baseOffset = 0;
+  let isRemux = false;
+  let remuxForced = false;
+  let seenMarked = false;
+  let loading = false;
+  let pendingStart = 0;
+  let lastVolume = 1;
+  let noteTimer = null;
+  let dragging = false;
+  let saveTimer = null;
+  let statePromise = null;
+  let lastFocus = null;
+  let openToken = 0;
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function button(text, label) {
+    const btn = el('button', 'btn btn-small', text);
+    btn.type = 'button';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    return btn;
+  }
+
+  function extOf(video) {
+    const paths = Array.isArray(video.paths) ? video.paths : [];
+    const ext = video._ext || (paths[0] && paths[0].ext) || '';
+    if (ext) return String(ext).toLowerCase();
+    const m = /\.([a-z0-9]+)$/i.exec(String(video.name || ''));
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  function clamp01(value) {
+    return Math.max(0, Math.min(1, Number(value) || 0));
+  }
+
+  function setNote(text, ttl) {
+    if (noteTimer) {
+      clearTimeout(noteTimer);
+      noteTimer = null;
+    }
+    noteEl.textContent = text;
+    noteEl.title = text || '';
+    if (ttl) {
+      noteTimer = setTimeout(() => {
+        noteTimer = null;
+        if (noteEl.textContent === text) noteEl.textContent = '';
+      }, ttl);
+    }
+  }
+
+  function fmtTime(sec) {
+    const total = Math.max(0, Number(sec) || 0);
+    const s = Math.floor(total % 60);
+    const m = Math.floor((total / 60) % 60);
+    const h = Math.floor(total / 3600);
+    const pad = (n) => String(n).padStart(2, '0');
+    return h ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+  }
+
+  function fmtSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+    if (n >= 1024 * 1024) return Math.round(n / (1024 * 1024)) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function fmtDate(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    return new Date(n).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  }
+
+  function build() {
+    if (root) return;
+    root = el('div', 'player');
+    root.id = 'player';
+    root.hidden = true;
+    root.tabIndex = -1;
+
+    const top = el('div', 'player-top');
+    titleEl = el('div', 'player-title', '');
+    queueEl = el('div', 'player-queue', '');
+    prevBtn = button('⏮', 'Previous video');
+    nextBtn = button('⏭', 'Next video');
+    autoEl = document.createElement('input');
+    autoEl.type = 'checkbox';
+    autoEl.id = 'playerAutoplay';
+    const autoLabel = el('label', 'player-auto');
+    autoLabel.append(autoEl, document.createTextNode(' Autoplay'));
+    revealBtn = button('Reveal', 'Show the file in Explorer');
+    vlcBtn = button('VLC', 'Open this file in VLC');
+    const closeBtn = button('✕', 'Close player');
+    closeBtn.addEventListener('click', close);
+    const actions = el('div', 'player-actions');
+    actions.append(prevBtn, nextBtn, autoLabel, revealBtn, vlcBtn, closeBtn);
+    top.append(titleEl, queueEl, actions);
+
+    stage = el('div', 'player-stage');
+    video = document.createElement('video');
+    video.className = 'player-video';
+    video.playsInline = true;
+    video.preload = 'metadata';
+    msg = el('div', 'player-msg');
+    msg.hidden = true;
+    msgText = el('p', '');
+    msgActions = el('div', 'player-msg-actions');
+    msg.append(msgText, msgActions);
+    stage.append(video, msg);
+
+    const controls = el('div', 'player-controls');
+    playBtn = button('▶', 'Play or pause');
+    seekEl = document.createElement('input');
+    seekEl.type = 'range';
+    seekEl.className = 'player-seek';
+    seekEl.min = '0';
+    seekEl.max = '1000';
+    seekEl.step = '1';
+    seekEl.value = '0';
+    seekEl.setAttribute('aria-label', 'Seek');
+    timeEl = el('span', 'player-time', '0:00');
+    muteBtn = button('🔊', 'Mute');
+    volEl = document.createElement('input');
+    volEl.type = 'range';
+    volEl.className = 'player-vol';
+    volEl.min = '0';
+    volEl.max = '100';
+    volEl.step = '1';
+    volEl.value = '100';
+    volEl.setAttribute('aria-label', 'Volume');
+    speedBtn = document.createElement('select');
+    speedBtn.className = 'player-speed';
+    speedBtn.title = 'Playback speed';
+    speedBtn.setAttribute('aria-label', 'Playback speed');
+    for (const rate of RATES) {
+      const opt = document.createElement('option');
+      opt.value = String(rate);
+      opt.textContent = rate + '×';
+      speedBtn.append(opt);
+    }
+    speedBtn.value = '1';
+    pipBtn = button('PiP', 'Picture in picture');
+    fullBtn = button('⛶', 'Fullscreen');
+    controls.append(playBtn, seekEl, timeEl, muteBtn, volEl, speedBtn, pipBtn, fullBtn);
+
+    detailsEl = document.createElement('details');
+    detailsEl.className = 'player-details';
+    const summary = document.createElement('summary');
+    summary.append(document.createTextNode('File details'));
+    noteEl = el('span', 'player-note', '');
+    summary.append(noteEl);
+    detailsBody = el('div', 'player-details-body');
+    detailsEl.append(summary, detailsBody);
+
+    root.append(top, stage, controls, detailsEl);
+    document.body.append(root);
+
+    wire();
+  }
+
+  function wire() {
+    playBtn.addEventListener('click', togglePlay);
+    muteBtn.addEventListener('click', toggleMute);
+    volEl.addEventListener('input', () => {
+      const value = clamp01(Number(volEl.value) / 100);
+      video.volume = value;
+      video.muted = value === 0;
+      if (value > 0) lastVolume = value;
+      syncVolume();
+    });
+    video.addEventListener('volumechange', syncVolume);
+    speedBtn.addEventListener('change', () => applyRate(Number(speedBtn.value)));
+    pipBtn.addEventListener('click', togglePip);
+    fullBtn.addEventListener('click', toggleFullscreen);
+    prevBtn.addEventListener('click', () => step(-1));
+    nextBtn.addEventListener('click', () => step(1));
+    revealBtn.addEventListener('click', () => {
+      if (current) post('/api/reveal/' + current.id);
+    });
+    vlcBtn.addEventListener('click', () => {
+      if (current) post('/api/vlc/' + current.id);
+    });
+    autoEl.addEventListener('change', () => {
+      prefs.autoplayNext = autoEl.checked;
+      fetch('/api/state', {
+        method: 'PATCH',
+        headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefs: { autoplayNext: autoEl.checked } }),
+      }).catch(() => { /* keep the local choice */ });
+    });
+
+    seekEl.addEventListener('pointerdown', () => { dragging = true; });
+    seekEl.addEventListener('input', () => {
+      dragging = true;
+      if (duration) timeEl.textContent = fmtTime((seekEl.value / 1000) * duration) + ' / ' + fmtTime(duration);
+    });
+    seekEl.addEventListener('change', () => {
+      const target = (Number(seekEl.value) / 1000) * duration;
+      dragging = false;
+      seekTo(target);
+    });
+
+    video.addEventListener('loadedmetadata', () => {
+      loading = false;
+      if (!isRemux && pendingStart > 0) {
+        try { video.currentTime = pendingStart; } catch (_) { /* ignore */ }
+      }
+      pendingStart = 0;
+      if (!isRemux && Number.isFinite(video.duration) && video.duration > 0) duration = video.duration;
+      updateTime();
+    });
+    video.addEventListener('durationchange', () => {
+      if (!isRemux && Number.isFinite(video.duration) && video.duration > 0) duration = video.duration;
+    });
+    video.addEventListener('timeupdate', updateTime);
+    video.addEventListener('play', () => {
+      if (video.paused) return;
+      playBtn.textContent = '⏸';
+      setMediaState('playing');
+      startSaveTimer();
+    });
+    video.addEventListener('pause', () => {
+      if (!video.paused) return; // stale pause queued by a source swap
+      playBtn.textContent = '▶';
+      setMediaState('paused');
+      stopSaveTimer();
+      if (!loading) savePos();
+    });
+    video.addEventListener('waiting', () => { setNote('Buffering…'); });
+    video.addEventListener('playing', () => { setNote(''); });
+    video.addEventListener('loadeddata', () => { loading = false; setNote(''); });
+    video.addEventListener('canplay', () => { loading = false; setNote(''); });
+    video.addEventListener('error', () => {
+      if (!current || root.hidden) return;
+      loading = false;
+      showError();
+    });
+    video.addEventListener('ended', onEnded);
+    video.addEventListener('enterpictureinpicture', () => {
+      pipBtn.textContent = 'Exit PiP';
+      pipBtn.title = 'Exit picture in picture';
+      pipBtn.setAttribute('aria-label', 'Exit picture in picture');
+      minimizeForPip();
+    });
+    video.addEventListener('leavepictureinpicture', () => {
+      pipBtn.textContent = 'PiP';
+      pipBtn.title = 'Picture in picture';
+      pipBtn.setAttribute('aria-label', 'Picture in picture');
+      restoreFromPip();
+    });
+
+    syncVolume();
+    document.addEventListener('keydown', onKey);
+  }
+
+  function ensureState() {
+    if (!statePromise) {
+      statePromise = fetch('/api/state', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data) return;
+          if (data.items) Object.assign(stateItems, data.items);
+          prefs = data.prefs || {};
+          autoEl.checked = prefs.autoplayNext !== false;
+        })
+        .catch(() => { statePromise = null; });
+    }
+    return statePromise;
+  }
+
+  function emitState(patch) {
+    window.dispatchEvent(new CustomEvent('archive:state', {
+      detail: { id: current.id, item: Object.assign({}, item), patch: patch || {} },
+    }));
+  }
+
+  function patchItem(patch) {
+    if (!current) return;
+    const next = Object.assign({}, item, patch);
+    if ('pos' in patch && !patch.pos) delete next.pos;
+    if ('plays' in patch && !patch.plays) delete next.plays;
+    item = next;
+    stateItems[current.id] = item;
+    emitState(patch);
+    fetch('/api/state/' + current.id, {
+      method: 'PATCH',
+      headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => { /* the next save retries */ });
+  }
+
+  function absPos() {
+    const t = Number(video.currentTime) || 0;
+    return isRemux ? baseOffset + t : t;
+  }
+
+  function resumePos() {
+    const pos = Number(item && item.pos) || 0;
+    if (pos < 5) return 0;
+    if (duration && pos > duration - 5) return 0;
+    return pos;
+  }
+
+  function updateTime() {
+    const pos = absPos();
+    if (!dragging && duration) {
+      seekEl.value = String(Math.round(Math.min(1, pos / duration) * 1000));
+    }
+    timeEl.textContent = fmtTime(pos) + ' / ' + (duration ? fmtTime(duration) : '—');
+    maybeSeen();
+  }
+
+  function maybeSeen() {
+    if (seenMarked || !duration || duration < 1) return;
+    if (absPos() / duration >= SEEN_AT) {
+      seenMarked = true;
+      patchItem({ seen: true });
+    }
+  }
+
+  function startSaveTimer() {
+    if (saveTimer) return;
+    saveTimer = setInterval(() => {
+      if (!video.paused && !video.ended) savePos();
+    }, SAVE_MS);
+  }
+
+  function stopSaveTimer() {
+    if (!saveTimer) return;
+    clearInterval(saveTimer);
+    saveTimer = null;
+  }
+
+  function savePos(forceZero) {
+    if (!current) return;
+    const pos = forceZero ? 0 : Math.max(0, absPos());
+    patchItem({ pos: Math.round(pos * 1000) / 1000 });
+  }
+
+  function renderDetails() {
+    detailsBody.textContent = '';
+    const paths = Array.isArray(current.paths) ? current.paths : [];
+    const rows = [
+      ['Name', current.name || '—'],
+      ['Duration', duration ? fmtTime(duration) : '—'],
+      ['Size', fmtSize(current.size)],
+      ['Resolution', current.width && current.height ? current.width + '×' + current.height : '—'],
+      ['Codecs', [current.vcodec, current.acodec].filter(Boolean).join(' / ') || '—'],
+      ['File date', fmtDate(paths[0] && paths[0].mtimeMs)],
+      ['Added', fmtDate(current.addedAt)],
+      ['Copies', String(paths.length)],
+    ];
+    const dl = el('dl', 'kv');
+    for (const [key, value] of rows) {
+      dl.append(el('dt', '', key), el('dd', '', String(value)));
+    }
+    detailsBody.append(dl);
+    if (paths.length) {
+      detailsBody.append(el('p', 'player-paths-label', 'Paths'));
+      const list = el('ul', 'player-paths');
+      for (const p of paths) list.append(el('li', '', String(p.rel || '')));
+      detailsBody.append(list);
+    }
+  }
+
+  function loadCurrent() {
+    current = queue[index];
+    if (!current) return;
+    item = stateItems[current.id] ? Object.assign({}, stateItems[current.id]) : {};
+    seenMarked = !!item.seen;
+    duration = Number(current.durationSec) || 0;
+    titleEl.textContent = current.name || '(untitled)';
+    queueEl.textContent = (index + 1) + ' / ' + queue.length;
+    prevBtn.disabled = index <= 0;
+    nextBtn.disabled = index >= queue.length - 1;
+    renderDetails();
+    if ('mediaSession' in navigator && 'MediaMetadata' in window) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: current.name || 'Archive', artist: 'Archive' });
+      } catch (_) { /* ignore */ }
+    }
+    const resume = resumePos();
+    patchItem({ lastPlayed: Date.now(), plays: (Number(item.plays) || 0) + 1 });
+    loadAt(resume, true, false);
+  }
+
+  function loadAt(start, autoplay, forceRemux) {
+    if (!current) return;
+    loading = true;
+    remuxForced = !!forceRemux;
+    isRemux = remuxForced || extOf(current) !== 'mp4';
+    baseOffset = isRemux ? Math.max(0, Math.floor(start)) : 0;
+    pendingStart = isRemux ? 0 : Math.max(0, start);
+    if (isRemux && !duration) duration = Number(current.durationSec) || 0;
+
+    msg.hidden = true;
+    setNote('Opening…');
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    const src = isRemux
+      ? '/remux/' + current.id + '?start=' + baseOffset + (copyIndex >= 0 ? '&p=' + copyIndex : '')
+      : '/media/' + current.id + (copyIndex >= 0 ? '?p=' + copyIndex : '');
+    video.src = src;
+    video.load();
+    if (autoplay) {
+      video.play().catch(() => { playBtn.textContent = '▶'; setNote('Press play to start.'); });
+    }
+  }
+
+  function showError() {
+    stopSaveTimer();
+    const paths = Array.isArray(current.paths) ? current.paths : [];
+    const codec = [current.vcodec, current.acodec].filter(Boolean).join(' / ');
+    const reason = (video.error && ERROR_TEXT[video.error.code]) || 'Playback failed.';
+    msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
+      (paths.length > 1 ? ' Try another copy in VLC.' : '');
+    msgActions.textContent = '';
+    const vlc = button('Open in VLC', 'Open this file in VLC');
+    vlc.addEventListener('click', () => post('/api/vlc/' + current.id));
+    msgActions.append(vlc);
+    if (!isRemux) {
+      const retry = button('Try remux', 'Repackage the stream and try again');
+      retry.addEventListener('click', () => loadAt(absPos(), true, true));
+      msgActions.append(retry);
+    }
+    const closeBtn = button('Close', 'Close player');
+    closeBtn.addEventListener('click', close);
+    msgActions.append(closeBtn);
+    msg.hidden = false;
+    setNote('');
+  }
+
+  function onEnded() {
+    savePos(true);
+    if (autoEl.checked && index < queue.length - 1) step(1, true);
+  }
+
+  function step(delta, skipSave) {
+    if (!current) return;
+    if (!skipSave) savePos();
+    const next = index + delta;
+    if (next < 0 || next >= queue.length) return;
+    index = next;
+    copyIndex = -1;
+    loadCurrent();
+  }
+
+  function seekTo(target) {
+    if (!duration || !current) return;
+    const clamped = Math.max(0, Math.min(Number(target) || 0, duration - 0.25));
+    if (isRemux) {
+      loadAt(clamped, true, remuxForced);
+    } else {
+      try { video.currentTime = clamped; } catch (_) { /* ignore */ }
+      savePos();
+    }
+  }
+
+  function seekBy(delta) {
+    seekTo(absPos() + delta);
+  }
+
+  function jumpPct(n) {
+    if (!duration) return;
+    seekTo(duration * (n / 10));
+  }
+
+  function togglePlay() {
+    if (video.paused || video.ended) video.play().catch(() => { /* ignore */ });
+    else video.pause();
+  }
+
+  function setRate(delta) {
+    let i = RATES.indexOf(Number(speedBtn.value));
+    if (i < 0) i = RATES.indexOf(1);
+    applyRate(RATES[Math.max(0, Math.min(RATES.length - 1, i + delta))]);
+  }
+
+  function applyRate(rate) {
+    video.playbackRate = rate;
+    speedBtn.value = String(rate);
+  }
+
+  function toggleMute() {
+    if (video.muted || video.volume === 0) {
+      video.muted = false;
+      if (video.volume === 0) video.volume = lastVolume || 1;
+    } else {
+      lastVolume = video.volume;
+      video.muted = true;
+    }
+    syncVolume();
+  }
+
+  function syncVolume() {
+    const muted = video.muted || video.volume === 0;
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+    muteBtn.title = muted ? 'Unmute' : 'Mute';
+    muteBtn.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+    volEl.value = String(Math.round(clamp01(video.volume) * 100));
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => { /* ignore */ });
+      return;
+    }
+    root.requestFullscreen().catch(() => { /* ignore */ });
+  }
+
+  function togglePip() {
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => { /* ignore */ });
+      return;
+    }
+    if (video.requestPictureInPicture) video.requestPictureInPicture().catch(() => { /* ignore */ });
+  }
+
+  // PiP keeps the video alive; hide the full-screen overlay so the library is usable.
+  function minimizeForPip() {
+    root.classList.add('pip-min');
+    document.body.classList.remove('player-open');
+    document.body.classList.add('player-pip');
+  }
+
+  function restoreFromPip() {
+    root.classList.remove('pip-min');
+    document.body.classList.remove('player-pip');
+    if (!root.hidden) {
+      document.body.classList.add('player-open');
+      root.focus();
+    }
+  }
+
+  function setMediaState(state) {
+    if (!('mediaSession' in navigator)) return;
+    try { navigator.mediaSession.playbackState = state; } catch (_) { /* ignore */ }
+  }
+
+  function setupMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safe = (action, fn) => {
+      try { ms.setActionHandler(action, fn); } catch (_) { /* unsupported action */ }
+    };
+    safe('play', () => { video.play().catch(() => { /* ignore */ }); });
+    safe('pause', () => video.pause());
+    safe('stop', close);
+    safe('seekbackward', (d) => seekBy(-(d && d.seekOffset ? d.seekOffset : 10)));
+    safe('seekforward', (d) => seekBy(d && d.seekOffset ? d.seekOffset : 10));
+    safe('nexttrack', () => step(1));
+    safe('previoustrack', () => step(-1));
+  }
+
+  function onKey(e) {
+    if (!root || root.hidden) return;
+    if (root.classList.contains('pip-min')) return;
+    if (document.body.classList.contains('privacy-on')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      return;
+    }
+    const t = e.target;
+    const tag = (t && t.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === ' ' && (tag === 'button' || tag === 'a')) return;
+    switch (e.key) {
+      case ' ':
+        e.preventDefault();
+        togglePlay();
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        seekBy(e.shiftKey ? -30 : -5);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        seekBy(e.shiftKey ? 30 : 5);
+        break;
+      case '[':
+        e.preventDefault();
+        setRate(-1);
+        break;
+      case ']':
+        e.preventDefault();
+        setRate(1);
+        break;
+      case 'f':
+      case 'F':
+        e.preventDefault();
+        toggleFullscreen();
+        break;
+      case 'm':
+      case 'M':
+        e.preventDefault();
+        toggleMute();
+        break;
+      case 'p':
+      case 'P':
+        e.preventDefault();
+        togglePip();
+        break;
+      default:
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          jumpPct(Number(e.key));
+        }
+    }
+  }
+
+  async function post(path) {
+    setNote('');
+    if (copyIndex >= 0) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'p=' + copyIndex;
+    try {
+      const res = await fetch(path, { method: 'POST', headers: { 'X-Archive': '1' } });
+      if (res.ok) {
+        setNote(path.indexOf('/vlc/') >= 0 ? 'Opening in VLC…' : 'Opening Explorer…', 3500);
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      setNote((data && data.error) || 'Request failed (' + res.status + ').');
+    } catch (_) {
+      setNote('Request failed.');
+    }
+  }
+
+  function open(id, list, opts) {
+    build();
+    setupMediaSession();
+    pipBtn.textContent = 'PiP';
+    pipBtn.title = 'Picture in picture';
+    pipBtn.setAttribute('aria-label', 'Picture in picture');
+    syncVolume();
+    queue = Array.isArray(list) ? list.filter((v) => v && v.id).slice() : [];
+    index = queue.findIndex((v) => v.id === id);
+    if (index < 0) return;
+    copyIndex = opts && Number.isInteger(opts.copyIndex) ? opts.copyIndex : -1;
+    lastFocus = document.activeElement;
+    root.classList.remove('pip-min');
+    document.body.classList.remove('player-pip');
+    root.hidden = false;
+    document.body.classList.add('player-open');
+    root.focus();
+    const token = ++openToken;
+    ensureState().then(() => {
+      if (root.hidden || token !== openToken) return;
+      loadCurrent();
+    });
+  }
+
+  function close() {
+    if (!root || root.hidden) return;
+    openToken++;
+    savePos();
+    stopSaveTimer();
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => { /* ignore */ });
+    }
+    loading = true; // the pause below must not overwrite the saved position
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    root.hidden = true;
+    root.classList.remove('pip-min');
+    document.body.classList.remove('player-pip');
+    document.body.classList.remove('player-open');
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.metadata = null; } catch (_) { /* ignore */ }
+      setMediaState('none');
+    }
+    current = null;
+    copyIndex = -1;
+    if (lastFocus && lastFocus.focus) {
+      try { lastFocus.focus(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  function pause() {
+    if (root && !root.hidden && video && !video.paused) video.pause();
+  }
+
+  window.ArchivePlayer = { open, close, pause };
+})();

@@ -1,0 +1,16 @@
+# Runtime state, secrets, and generated media
+data/
+thumbs/
+previews/
+profile/
+
+# Built launcher and packaged release copy
+Archive.exe
+release/
+
+# Logs and process files
+*.log
+*.pid
+
+# Local temp
+*.tmp

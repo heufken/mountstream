@@ -1,0 +1,158 @@
+// Archive · tests/m6.test.js · added in M6
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const cp = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const media = require('../lib/media');
+
+const ID = '0123456789abcdef';
+
+function tempRoot() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-m6-'));
+  return {
+    dir,
+    cfg: { sourceRoot: dir, ffmpegPath: 'ffmpeg' },
+    cleanup() { fs.rmSync(dir, { recursive: true, force: true }); },
+  };
+}
+
+function videoFor(rel, ext, size) {
+  return { id: ID, name: 'sample', size: size || 0, durationSec: 2, paths: [{ rel, ext }] };
+}
+
+function httpServer(handler) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      handler(req, res, url);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      resolve({
+        server,
+        base: 'http://127.0.0.1:' + server.address().port,
+        close() { return new Promise((done) => server.close(done)); },
+      });
+    });
+  });
+}
+
+test('parseRange handles open, suffix, clamped and invalid ranges', () => {
+  assert.equal(media.parseRange(null, 1000), null);
+  assert.deepEqual(media.parseRange('bytes=0-99', 1000), { start: 0, end: 99 });
+  assert.deepEqual(media.parseRange('bytes=500-', 1000), { start: 500, end: 999 });
+  assert.deepEqual(media.parseRange('bytes=-100', 1000), { start: 900, end: 999 });
+  assert.deepEqual(media.parseRange('bytes=900-2000', 1000), { start: 900, end: 999 });
+  assert.deepEqual(media.parseRange('bytes=1000-', 1000), { invalid: true });
+  assert.deepEqual(media.parseRange('bytes=9-2', 1000), { invalid: true });
+  assert.deepEqual(media.parseRange('bytes=0-1,4-5', 1000), { invalid: true });
+});
+
+test('resolvePath uses library paths, explicit index and reachable copies', (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+
+  const good = path.join(tmp.dir, 'good.mp4');
+  fs.writeFileSync(good, 'x');
+  const video = {
+    id: ID,
+    paths: [
+      { rel: 'missing.mp4', ext: 'mp4' },
+      { rel: 'good.mp4', ext: 'mp4' },
+    ],
+  };
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+  assert.equal(media.resolvePath(video, -1).file, good);
+  assert.equal(media.resolvePath(video, 1).file, good);
+  assert.equal(media.resolvePath(video, 0).file, good, 'falls back to the next copy');
+  assert.equal(media.resolvePath({ id: ID, paths: [] }, -1), null);
+
+  const outside = path.join(tmp.dir, '..', 'outside.mp4');
+  fs.writeFileSync(outside, 'x');
+  t.after(() => { try { fs.unlinkSync(outside); } catch (_) { /* ignore */ } });
+  const evil = { id: ID, paths: [{ rel: '..' + path.sep + 'outside.mp4', ext: 'mp4' }] };
+  assert.equal(media.resolvePath(evil, -1), null);
+});
+
+test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+
+  const body = Buffer.alloc(1000);
+  for (let i = 0; i < body.length; i++) body[i] = i % 251;
+  fs.writeFileSync(path.join(tmp.dir, 'clip.mp4'), body);
+  const video = videoFor('clip.mp4', 'mp4', body.length);
+
+  const srv = await httpServer((req, res, url) => media.serve(req, res, url, ID));
+  t.after(() => srv.close());
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+
+  const full = await fetch(srv.base + '/media/' + ID);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.equal((await full.arrayBuffer()).byteLength, 1000);
+
+  const part = await fetch(srv.base + '/media/' + ID, { headers: { Range: 'bytes=100-199' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 100-199/1000');
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), body.subarray(100, 200));
+
+  const suffix = await fetch(srv.base + '/media/' + ID, { headers: { Range: 'bytes=-10' } });
+  assert.equal(suffix.status, 206);
+  assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), body.subarray(990));
+
+  const bad = await fetch(srv.base + '/media/' + ID, { headers: { Range: 'bytes=1000-' } });
+  assert.equal(bad.status, 416);
+  assert.equal(bad.headers.get('content-range'), 'bytes */1000');
+
+  const head = await fetch(srv.base + '/media/' + ID, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-length'), '1000');
+});
+
+test('remuxArgs copies video and encodes audio to AAC', () => {
+  const args = media.remuxArgs({}, 'X:\\a.ts', 42);
+  const line = args.join(' ');
+  assert.match(line, /-ss 42/);
+  assert.match(line, /-c:v copy/);
+  assert.match(line, /-c:a aac/);
+  assert.match(line, /-movflags frag_keyframe\+empty_moov\+default_base_moof/);
+  assert.equal(args[args.length - 1], 'pipe:1');
+});
+
+test('remux streams fragmented MP4 from a .ts file', async (t) => {
+  const probe = cp.spawnSync('ffmpeg', ['-version'], { windowsHide: true });
+  if (probe.status !== 0) {
+    t.skip('ffmpeg not available');
+    return;
+  }
+
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  const sample = path.join(tmp.dir, 'sample.ts');
+  const gen = cp.spawnSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=440',
+    '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    '-f', 'mpegts', sample,
+  ], { windowsHide: true });
+  assert.equal(gen.status, 0, String(gen.stderr));
+
+  const video = videoFor('sample.ts', 'ts', fs.statSync(sample).size);
+  const srv = await httpServer((req, res, url) => media.remux(req, res, url, ID));
+  t.after(() => { media.stop(); return srv.close(); });
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+
+  const res = await fetch(srv.base + '/remux/' + ID + '?start=0');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /video\/mp4/);
+  const out = Buffer.from(await res.arrayBuffer());
+  assert.ok(out.length > 1000, 'expected a non-trivial MP4 stream');
+  assert.equal(out.subarray(4, 8).toString('ascii'), 'ftyp');
+});

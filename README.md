@@ -1,0 +1,132 @@
+<!-- Archive · README.md · added in M1 (rewritten in M8) -->
+# Archive
+
+Local video archive for the rclone-encrypted Drive library. One icon starts a hidden
+local server, mounts `X:` read-only, scans the library, and opens a Helium app window.
+No npm packages, no cloud service, no console windows.
+
+Current build: **0.8.4-m8**. Plan and history: `PRD.md`.
+
+## Requirements
+
+- Windows 10/11, Node.js 18 or newer (built with v26.12.1).
+- `rclone` on `PATH` (or set `rclonePath`), with the `gdrive-encrypted:` remote configured.
+- `ffmpeg` and `ffprobe` on `PATH` (or set `ffmpegPath` / `ffprobePath`).
+- Helium/Chromium at `browserPath`.
+- Optional: VLC at `vlcPath` for the "Open in VLC" fallback.
+- The launcher builds with the C# compiler that ships with .NET Framework 4.x.
+
+## Install
+
+1. Keep the layout from PRD §4: `server.js`, `lib\`, `public\`, `config.json`,
+   `facets.json`, `Archive.cs`, `build-launcher.bat`, `Archive.exe`.
+2. Edit `config.json` for your paths and ports. Every setting has a default; a missing
+   key is fine. Invalid values stop startup with a clear `startup-error.log` line.
+3. Run `build-launcher.bat` once. It compiles `Archive.cs` to `Archive.exe`.
+4. Run `node server.js --doctor`. Fix every `FAIL`; `WARN` lines are usually optional.
+5. Double-click `Archive.exe`. First launch mounts `X:`, scans, and migrates old
+   thumbnails from `legacyThumbsDir` by copying them; nothing old is modified.
+
+The server binds `127.0.0.1` only. The window is signed in through a launch key in
+`data\launch.key`; the key rotates on every server start.
+
+## Everyday use
+
+- Search, facets, sorts, saved searches: PRD F1–F5. Curation: PRD F8–F9.
+- `Grid` / `List`, size slider, blur, hover scrub, duplicates, hidden videos, privacy cover (`` ` ``).
+- Player: click a card. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
+  Resume, queue, speed, volume, shortcuts, PiP (minimizes to the library while active),
+  autoplay-next, Reveal, VLC.
+- `Status` shows mount, scan, previews, state-save health, and the live log.
+- `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
+  With an external mount it scans only; restart that mount to see new uploads.
+
+## Rebuild the launcher
+
+Run `build-launcher.bat` after any change to `Archive.cs`. Close `Archive.exe` first if
+the build reports that the file is in use. The script finds `csc.exe` under
+`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` and falls back to the 32-bit folder.
+`archive.ico` is embedded when present.
+
+The launcher does only this: takes a single-instance mutex, starts `node server.js`
+hidden if needed, waits up to 60 s for `/api/hello`, focuses an existing "Archive"
+window, or opens `browserPath` with `--app` and the separate `profileDir`. Failures show
+a MessageBox and append to `data\logs\launcher.log`.
+
+## Upgrade
+
+1. Quit Archive (`Status` → `Quit`) and wait for the window to close.
+2. Copy `data\` somewhere safe. It contains `library.json`, `state.json`, backups,
+   logs, and the launch key.
+3. Replace the program files: `server.js`, `lib\`, `public\`, `tests\`, `Archive.cs`,
+   `build-launcher.bat`, `README.md`, `PRD.md`. Keep your `config.json`, `facets.json`,
+   `data\`, `thumbs\`, `previews\`, and `profile\`.
+4. Rebuild `Archive.exe` if `Archive.cs` changed.
+5. Start Archive and check the version in `Status`. Run `node server.js --doctor`.
+6. Rescan if the new build changes metadata or thumbnails. A rescan reuses the
+   `fileIndex` cache, so unchanged files cost zero hash/ffprobe/ffmpeg calls.
+
+`library.json` and `state.json` are versioned JSON. Unknown fields are ignored; state is
+keyed by content ID, so moves and renames do not lose curation. Daily state backups are
+in `data\backups\` (14 kept). Export/import is in `Status` → `Curation`.
+
+## Plan B: run without Archive.exe
+
+Use this only if the launcher is unavailable or antivirus blocks it.
+
+1. Make a shortcut to Node, adjusting the folder to your install:
+   - Target: `"C:\Program Files\nodejs\node.exe" "C:\Archive\server.js"`
+   - Start in: `C:\Archive`
+   - Run: `Minimized`
+2. Start the shortcut. The server runs without a window.
+3. Open `http://127.0.0.1:47831/launch?k=<key>` in a browser, where `<key>` is the
+   contents of `data\launch.key`. The key changes on every server start.
+4. Stop it with `Status` → `Quit`, or end the `node.exe` process.
+
+This fallback uses your normal browser profile and leaves normal history. It does not
+provide the separate app-mode profile.
+
+## Troubleshooting
+
+| Symptom | Check / fix |
+|---|---|
+| Nothing opens | Read `data\logs\launcher.log` and `data\logs\startup-error.log`. Run `node server.js --doctor` in a terminal. |
+| "Browser not found" | Fix `browserPath` in `config.json`; it must point to `chrome.exe`. |
+| "Port 47831 is used by another program" | Change `port` (and `rcPort`) in `config.json`. If it is another Archive, the launcher reuses it. |
+| Chip stays on "Mounting..." then "Mount error" | Run `node server.js --doctor`. Check `rclonePath`, the remote name, `X:` availability, and the rclone lines in the log. The mount timeout is 90 s. |
+| "External mount" | `X:` was already mounted, so Archive leaves it alone. New uploads appear only after that mount is restarted; `Rescan` cannot refresh a mount Archive does not own. |
+| "Scan error" / "Scan stalled" | Press `Stop scan`, check the log for the file/error, then `Rescan`. The scan resumes from its checkpoint. Network loss is retried; a dead mount is stopped by the 180 s watchdog. |
+| "State not saved" | The `data\` folder is unwritable or full. Free space or fix permissions. Archive retries every 10 s, retries immediately on the next edit, and retries on shutdown; export state before quitting if the error persists. |
+| Ghost `X:` after a crash | Run `Archive.exe --drive-removed X:` once. The next start also kills a stale rclone recorded in `data\rclone.pid`. |
+| "Session expired" | The server restarted and rotated the launch key. Close the window and start `Archive.exe` again. |
+| No thumbnails / "Previews failed" | Check the ffmpeg lines in the log. Thumbnails need a readable video; previews need a known duration. A rescan retries failures. |
+| `.ts` will not play or seek is slow | Remux starts ffmpeg at the seek point and re-encodes audio to AAC. If the codec is unsupported (for example HEVC without a decoder), use "Open in VLC". |
+| High CPU / disk use | Previews pause during playback and scans. Stop the scan or turn off `Hover scrub`. The rclone VFS cache is capped by `rcloneCacheMaxSize`. |
+| Need a clean library rebuild | Quit, move `data\library.json` aside, start Archive and rescan. Keep `state.json`: curation is keyed by content ID. |
+
+Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,
+`startup-error.log`. Backups: `data\backups\`.
+
+## Checks
+
+```
+node server.js --doctor
+node --test tests/m4.test.js tests/m5.test.js tests/m6.test.js tests/m7.test.js tests/m8.test.js
+```
+
+Manual end-to-end list: `M8-TESTS.md`.
+
+## Cold-boot checklist (M8)
+
+1. Reboot, or make sure no `node.exe`, `rclone.exe`, or `X:` mount is left over.
+2. Double-click `Archive.exe` once. One window opens; the chip goes Mounting → Mounted.
+3. `Status` shows build `0.8.4-m8`, a live log, and no unexpected error.
+4. The library count matches the files on `X:`; search returns results in well under a second.
+5. Play an MP4 and a `.ts`; seek both; close and reopen to check resume and seen.
+6. Favorite, tag, and hide a video; quit; relaunch; the changes persist.
+7. `Rescan`: progress appears, Stop works, and an immediate second rescan performs no
+   hash/ffprobe/ffmpeg work.
+8. Close the window. After `graceSeconds` the server exits; a managed mount unmounts and
+   no `rclone.exe` remains.
+9. Double-click `Archive.exe` while a window is open: it focuses the existing window
+   instead of starting a second server.

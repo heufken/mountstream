@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- Archive · public/index.html · added in M1 (library UI in M4, curation in M5, player in M6, visual pass in M7, hardening in M8) -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Archive</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Archive</h1>
+    <span id="chip" class="chip chip-wait">Connecting...</span>
+    <form id="searchForm" class="search" role="search">
+      <input id="q" class="search-input" type="search" autocomplete="off" spellcheck="false"
+        placeholder='Search: words, "phrase", -exclude, ext:mp4, size:>1gb'>
+      <button id="btnPath" class="btn btn-toggle" type="button" aria-pressed="false"
+        title="Search full paths instead of names">Path</button>
+      <button id="btnSaveSearch" class="btn" type="button"
+        title="Save the current search">Save</button>
+    </form>
+    <select id="sort" class="select" title="Sort">
+      <option value="path">Path (natural)</option>
+      <option value="newest">Newest</option>
+      <option value="oldest">Oldest</option>
+      <option value="largest">Largest</option>
+      <option value="smallest">Smallest</option>
+      <option value="longest">Longest</option>
+      <option value="shortest">Shortest</option>
+      <option value="recent">Recently played</option>
+      <option value="shuffle">Shuffle</option>
+    </select>
+    <button id="btnShuffle" class="btn" type="button" title="Re-roll shuffle">Shuffle</button>
+    <span class="spacer"></span>
+    <button id="btnStatus" class="btn" type="button" aria-controls="statusPanel" aria-expanded="false">Status</button>
+    <button id="btnRescan" class="btn" type="button">Rescan</button>
+    <button id="btnStopScan" class="btn btn-danger" type="button" hidden>Stop scan</button>
+    <button id="btnQuit" class="btn btn-danger" type="button">Quit</button>
+  </header>
+
+  <div class="layout">
+    <aside id="facets" class="facets" aria-label="Filters">
+      <div class="facets-head">
+        <h2>Filters</h2>
+        <button id="btnClearFilters" class="btn btn-small" type="button">Clear</button>
+      </div>
+      <details id="savedBox" class="facet saved-box" open>
+        <summary>Saved searches</summary>
+        <div id="savedList" class="facet-body"></div>
+      </details>
+      <div id="facetList"></div>
+    </aside>
+
+    <main class="library">
+      <div class="libinfo">
+        <span id="resultInfo">Loading library...</span>
+        <span id="libState" class="muted"></span>
+      </div>
+      <div class="viewbar">
+        <div class="seg" role="group" aria-label="View mode">
+          <button id="btnViewGrid" class="btn active" type="button" aria-pressed="true">Grid</button>
+          <button id="btnViewList" class="btn" type="button" aria-pressed="false">List</button>
+        </div>
+        <label class="ctl">Size <input id="density" type="range" min="0" max="100" step="1" value="40"
+          aria-label="Card size"></label>
+        <label class="ctl"><input id="chkBlur" type="checkbox"> Blur</label>
+        <label class="ctl"><input id="chkScrub" type="checkbox"> Hover scrub</label>
+        <button id="btnDuplicates" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
+          title="Show videos with more than one path">Duplicates <span id="dupCount">0</span></button>
+        <button id="btnHidden" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
+          title="Show hidden videos so they can be unhidden">Hidden <span id="hiddenCount">0</span></button>
+        <span id="previewState" class="muted small"></span>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="sentinel" class="sentinel" hidden></div>
+    </main>
+  </div>
+
+  <div id="bulkBar" class="bulkbar" hidden>
+    <strong id="bulkCount">0 selected</strong>
+    <button class="btn btn-small" type="button" data-bulk="fav">★ Fav</button>
+    <button class="btn btn-small" type="button" data-bulk="unfav">Unfav</button>
+    <button class="btn btn-small" type="button" data-bulk="seen">✓ Seen</button>
+    <button class="btn btn-small" type="button" data-bulk="unseen">Unseen</button>
+    <button class="btn btn-small" type="button" data-bulk="hide">Hide</button>
+    <button class="btn btn-small" type="button" data-bulk="unhide">Unhide</button>
+    <input id="bulkTags" class="tag-input" list="tagList" placeholder="tag" aria-label="Tag for selected videos">
+    <button class="btn btn-small" type="button" data-bulk="tagAdd">Add tag</button>
+    <button class="btn btn-small" type="button" data-bulk="tagRemove">Remove tag</button>
+    <button id="btnClearSel" class="btn btn-small" type="button">Clear</button>
+  </div>
+  <datalist id="tagList"></datalist>
+
+  <dialog id="tagDialog" class="tagdialog">
+    <h2 id="tagTitle">Tags</h2>
+    <div id="tagCurrent" class="taglist"></div>
+    <form id="tagForm" class="tagform">
+      <input id="tagInput" class="tag-input" list="tagList" placeholder="Add a tag" autocomplete="off">
+      <button class="btn btn-small" type="submit">Add</button>
+      <button id="tagClose" class="btn btn-small" type="button">Done</button>
+    </form>
+  </dialog>
+
+  <dialog id="copiesDialog" class="tagdialog copiesdialog">
+    <h2 id="copiesTitle">Copies</h2>
+    <div id="copiesList" class="copies-list"></div>
+    <p id="copiesNote" class="copies-note"></p>
+    <form method="dialog"><button class="btn btn-small" type="submit">Done</button></form>
+  </dialog>
+
+  <details id="statusPanel" class="status-panel">
+    <summary>Status &amp; log</summary>
+    <div class="wrap">
+      <section class="card"><h2>Server</h2><dl id="kv-server" class="kv"></dl></section>
+      <section class="card"><h2>Window</h2><dl id="kv-window" class="kv"></dl></section>
+      <section class="card"><h2>Mount</h2><dl id="kv-mount" class="kv"></dl></section>
+      <section class="card"><h2>Scan</h2><dl id="kv-scan" class="kv"></dl></section>
+      <section class="card">
+        <h2>Curation</h2>
+        <p id="curationInfo" class="muted"></p>
+        <p>
+          <button id="btnExport" class="btn btn-small" type="button">Export state</button>
+          <button id="btnImport" class="btn btn-small" type="button">Import state</button>
+          <input id="importFile" type="file" accept="application/json,.json" hidden>
+        </p>
+      </section>
+      <section class="card wide">
+        <h2>Log</h2>
+        <pre id="log" class="log"></pre>
+      </section>
+    </div>
+  </details>
+
+  <div id="overlay" class="overlay" hidden>
+    <div class="overlay-box">
+      <h2 id="ovTitle"></h2>
+      <p id="ovText"></p>
+    </div>
+  </div>
+
+  <div id="privacyCover" class="privacy-cover" hidden aria-hidden="true"></div>
+
+  <script src="/search.js"></script>
+  <script src="/app.js"></script>
+  <script src="/player.js"></script>
+  <script src="/library.js"></script>
+</body>
+</html>

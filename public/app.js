@@ -1,0 +1,289 @@
+// Archive · public/app.js · added in M1
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const chip = $('chip');
+  const logEl = $('log');
+  const overlay = $('overlay');
+  const stopBtn = $('btnStopScan');
+  const coverEl = $('privacyCover');
+
+  let es = null;
+  let stopped = false;
+  let diagnosing = false;
+  let lastSeq = 0;
+  let privacy = { coverKey: 'Backquote', blurThumbsByDefault: false };
+
+  function setChip(kind, text) {
+    chip.className = 'chip chip-' + kind;
+    chip.textContent = text;
+  }
+
+  function showOverlay(title, text) {
+    $('ovTitle').textContent = title;
+    $('ovText').textContent = text;
+    overlay.hidden = false;
+  }
+
+  function hideOverlay() { overlay.hidden = true; }
+
+  function keyLabel(code) {
+    return code === 'Backquote' ? '`' : String(code || '');
+  }
+
+  function setCover(on) {
+    if (!coverEl) return;
+    coverEl.hidden = !on;
+    document.body.classList.toggle('privacy-on', on);
+    document.title = 'Archive';
+    if (on && window.ArchivePlayer && window.ArchivePlayer.pause) window.ArchivePlayer.pause();
+  }
+
+  function toggleCover() {
+    if (coverEl) setCover(coverEl.hidden);
+  }
+
+  function fmtDuration(sec) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return (h ? h + 'h ' : '') + (h || m ? m + 'm ' : '') + s + 's';
+  }
+
+  function renderKV(el, rows) {
+    el.textContent = '';
+    rows.forEach((row) => {
+      const dt = document.createElement('dt');
+      dt.textContent = row[0];
+      const dd = document.createElement('dd');
+      dd.textContent = String(row[1]);
+      el.append(dt, dd);
+    });
+  }
+
+  function chipFor(s) {
+    if (s.mount && s.mount.state === 'error') return ['bad', 'Mount error'];
+    if (s.scan && s.scan.state === 'error') return ['bad', 'Scan error'];
+    if (s.scan && s.scan.state === 'stalled') return ['bad', 'Scan stalled'];
+    if (s.scan && s.scan.state === 'cancelled') return ['warn', 'Scan stopped'];
+    if (s.scan && s.scan.state === 'stopping') return ['warn', 'Stopping scan...'];
+    if (s.scan && s.scan.state === 'interrupted') return ['warn', 'Scan interrupted'];
+    if (s.scan && (s.scan.state === 'scanning' || s.scan.state === 'starting')) return ['warn', 'Scanning...'];
+    if (s.state && s.state.lastError) return ['bad', 'State not saved'];
+    const m = s.mount ? s.mount.state : '';
+    if (m === 'starting') return ['warn', 'Mounting...'];
+    if (m === 'idle') return ['warn', 'Starting...'];
+    if (m === 'stopping') return ['warn', 'Stopping...'];
+    if (m === 'mounted') return ['ok', 'Mounted'];
+    if (m === 'external') return ['ok', 'External mount'];
+    if (m === 'unmounted') return ['warn', 'Unmounted'];
+    return ['ok', 'Connected'];
+  }
+
+  function scanBusy(s) {
+    return !!s && (s.state === 'starting' || s.state === 'scanning' || s.state === 'stopping');
+  }
+
+  function setStopVisible(s) {
+    stopBtn.hidden = !scanBusy(s);
+  }
+
+  function scanRows(s) {
+    return [
+      ['State', s.state],
+      ['Detail', s.detail || '-'],
+      ['Progress', s.total ? s.done + ' / ' + s.total : '-'],
+      ['Videos / duplicate paths', (s.videos == null ? '-' : s.videos) + ' / ' + (s.duplicates == null ? '-' : s.duplicates)],
+      ['Errors', s.errors == null ? '-' : s.errors],
+      ['Retries', s.retried == null ? '-' : s.retried + ' (' + (s.retrySucceeded || 0) + ' ok / ' + (s.retryFailed || 0) + ' failed)'],
+      ['Unresolved', s.unresolvedHash == null && s.unresolvedMeta == null && s.unresolvedThumb == null
+        ? '-' : (s.unresolvedHash || 0) + ' hash / ' + (s.unresolvedMeta || 0) + ' meta / ' + (s.unresolvedThumb || 0) + ' thumb'],
+    ];
+  }
+
+  function renderStatus(s) {
+    if (s.privacy) privacy = Object.assign({}, privacy, s.privacy);
+    const c = chipFor(s);
+    setChip(c[0], c[1]);
+    renderKV($('kv-server'), [
+      ['Version', s.version], ['Uptime', fmtDuration(s.uptimeSec)],
+      ['PID', s.pid], ['Node', s.node], ['Port', s.port],
+      ['Warnings / errors', s.logCounts.warn + ' / ' + s.logCounts.error],
+      ['State save', !s.state ? '-' : s.state.lastError ? 'FAILED: ' + s.state.lastError
+        : s.state.dirty ? 'pending' : s.state.lastSavedAt ? 'saved' : 'idle'],
+    ]);
+    renderKV($('kv-window'), [
+      ['Windows connected', s.window.connected],
+      ['Auto-quit', s.graceSeconds + ' s after the last window closes'],
+      ['Privacy cover', keyLabel(privacy.coverKey)],
+      ['Busy jobs', s.busy.length ? s.busy.join(', ') : 'none'],
+    ]);
+    renderKV($('kv-mount'), [
+      ['State', s.mount.state],
+      ['Detail', s.mount.detail || '-'],
+      ['Drive', s.mount.drive || '-'],
+      ['Managed by Archive', s.mount.managed ? 'yes' : 'no'],
+    ]);
+    renderKV($('kv-scan'), scanRows(s.scan || {}));
+    setStopVisible(s.scan);
+    window.dispatchEvent(new CustomEvent('archive:status', { detail: s }));
+  }
+
+  function addLog(entry) {
+    if (entry.seq <= lastSeq) return;
+    lastSeq = entry.seq;
+    const near = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+    const line = document.createElement('div');
+    if (entry.level === 'warn') line.className = 'l-warn';
+    if (entry.level === 'error') line.className = 'l-error';
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = new Date(entry.t).toLocaleTimeString() + '  ';
+    line.append(t, document.createTextNode(entry.msg));
+    logEl.append(line);
+    while (logEl.childNodes.length > 300) logEl.removeChild(logEl.firstChild);
+    if (near) logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function stopWith(title, text, chipText) {
+    stopped = true;
+    if (es) es.close();
+    setChip('bad', chipText);
+    showOverlay(title, text);
+  }
+
+  // Called when the live connection drops: find out why.
+  async function diagnose() {
+    if (diagnosing || stopped) return;
+    diagnosing = true;
+    try {
+      let hello = null;
+      try { hello = await fetch('/api/hello', { cache: 'no-store' }); } catch (_) { hello = null; }
+      if (!hello || !hello.ok) {
+        setChip('warn', 'Server not responding...');
+        // try once more shortly; EventSource keeps retrying by itself
+        await new Promise((r) => setTimeout(r, 4000));
+        let again = null;
+        try { again = await fetch('/api/hello', { cache: 'no-store' }); } catch (_) { again = null; }
+        if (!again || !again.ok) stopWith('Server stopped', 'Start Archive again from its shortcut. You can close this window.', 'Stopped');
+        return;
+      }
+      const st = await fetch('/api/status', { cache: 'no-store' });
+      if (st.status === 401) {
+        stopWith('Session expired', 'The server was restarted. Close this window and start Archive again.', 'Session expired');
+      } else {
+        setChip('warn', 'Reconnecting...');
+      }
+    } finally {
+      diagnosing = false;
+    }
+  }
+
+  function connect() {
+    es = new EventSource('/api/events');
+    es.addEventListener('status', (e) => {
+      hideOverlay();
+      renderStatus(JSON.parse(e.data));
+    });
+    es.addEventListener('log', (e) => addLog(JSON.parse(e.data)));
+    es.addEventListener('scan', (e) => {
+      const sc = JSON.parse(e.data);
+      renderKV($('kv-scan'), scanRows(sc));
+      setStopVisible(sc);
+    });
+    es.addEventListener('shutdown', () => {
+      stopWith('Archive stopped', 'You can close this window.', 'Stopped');
+    });
+    es.onerror = () => {
+      if (stopped) return;
+      setChip('warn', 'Reconnecting...');
+      diagnose();
+    };
+  }
+
+  async function start() {
+    let res;
+    try { res = await fetch('/api/status', { cache: 'no-store' }); }
+    catch (_) { return stopWith('Server not reachable', 'Start Archive from its shortcut.', 'Stopped'); }
+    if (res.status === 401) {
+      return stopWith('Not signed in', 'Open Archive with Archive.exe (it signs this window in automatically).', 'Not signed in');
+    }
+    renderStatus(await res.json());
+    try {
+      const lr = await fetch('/api/log?n=200', { cache: 'no-store' });
+      (await lr.json()).entries.forEach(addLog);
+    } catch (_) { /* log tail is optional */ }
+    connect();
+    return undefined;
+  }
+
+  // Heartbeat (fallback signal; the open event stream is the primary one)
+  setInterval(() => {
+    if (stopped) return;
+    fetch('/api/ping', { method: 'POST', headers: { 'X-Archive': '1' } }).catch(() => { /* handled by diagnose() */ });
+  }, 10000);
+
+  stopBtn.addEventListener('click', async () => {
+    stopBtn.disabled = true;
+    try {
+      const r = await fetch('/api/scan/cancel', { method: 'POST', headers: { 'X-Archive': '1' } });
+      if (r.status === 409) setChip('warn', 'No scan running');
+      else if (!r.ok) setChip('bad', 'Cancel failed');
+      else setChip('warn', 'Stopping scan...');
+    } catch (_) {
+      setChip('bad', 'Cancel failed');
+    } finally {
+      stopBtn.disabled = false;
+    }
+  });
+
+  $('btnRescan').addEventListener('click', async () => {
+    try {
+      const r = await fetch('/api/rescan', { method: 'POST', headers: { 'X-Archive': '1' } });
+      if (r.status === 409) setChip('warn', 'Scan already running');
+      else if (!r.ok) setChip('bad', 'Rescan failed');
+    } catch (_) {
+      setChip('bad', 'Rescan failed');
+    }
+  });
+
+  const statusPanel = $('statusPanel');
+  const statusBtn = $('btnStatus');
+
+  statusBtn.addEventListener('click', () => {
+    const open = !statusPanel.open;
+    statusPanel.open = open;
+    statusBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+  statusPanel.addEventListener('toggle', () => {
+    statusBtn.setAttribute('aria-expanded', statusPanel.open ? 'true' : 'false');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    const key = String(privacy.coverKey || 'Backquote');
+    const hit = e.code === key || e.key === key ||
+      (key.length === 1 && String(e.key).toLowerCase() === key.toLowerCase());
+    if (!hit) return;
+    e.preventDefault();
+    toggleCover();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && statusPanel.open) {
+      statusPanel.open = false;
+      statusBtn.focus();
+    }
+  });
+
+  $('btnQuit').addEventListener('click', async () => {
+    if (!window.confirm('Quit Archive? The server and (later) the mount will stop.')) return;
+    try { await fetch('/api/shutdown', { method: 'POST', headers: { 'X-Archive': '1' } }); } catch (_) { /* ignore */ }
+    stopWith('Archive stopped', 'You can close this window.', 'Stopped');
+    try { window.close(); } catch (_) { /* ignore */ }
+  });
+
+  start();
+})();
