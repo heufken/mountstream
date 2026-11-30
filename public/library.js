@@ -68,7 +68,7 @@
   ];
   const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
   const COLLECTIONS = new Set(['continue', 'favorite', 'tag']);
-  const ACTION_ICONS = { fav: 'star', seen: 'check', hide: 'eye-off', tags: 'tag', copies: 'copies' };
+  const ACTION_ICONS = { fav: 'star', seen: 'seen', hide: 'eye-off', tags: 'tag', copies: 'copies' };
   const CHUNK = 120;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 

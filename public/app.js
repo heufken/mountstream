@@ -7,6 +7,9 @@
   const logEl = $('log');
   const overlay = $('overlay');
   const rescanBtn = $('btnRescan');
+  const scanContent = $('scanContent');
+  const scanIcon = scanContent.querySelector('use');
+  const scanReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const scanLabel = $('scanLabel');
   const scanStop = $('scanStop');
   const scanAnnouncement = $('scanAnnouncement');
@@ -22,8 +25,10 @@
   let scanRequest = '';
   let scanFeedback = '';
   let scanFeedbackTimer;
+  let scanMotion;
   const SCAN_RESULTS = {
-    cancelled: 'Scan stopped', interrupted: 'Scan interrupted', stalled: 'Scan stalled', error: 'Scan failed',
+    done: 'Scan complete', cancelled: 'Scan stopped', interrupted: 'Scan interrupted',
+    stalled: 'Scan stalled', error: 'Scan failed',
   };
 
   function setChip(kind, text) {
@@ -97,15 +102,28 @@
   function syncScanButton() {
     const stopping = !stopped && (scanState === 'stopping' || scanRequest === 'stop');
     const busy = !stopped && (scanning() || stopping);
+    const starting = !stopped && (scanState === 'starting' || (!busy && scanRequest === 'start'));
     const label = stopping ? 'Stopping…' : scanFeedback ||
-      (busy ? 'Scanning…' : scanRequest === 'start' ? 'Starting…' : 'Rescan');
-    if (scanLabel.textContent !== label) scanLabel.textContent = label;
-    const announcement = label === 'Rescan' ? (scanState === 'done' ? 'Scan complete' : '') : label;
+      (starting ? 'Starting…' : busy ? 'Scanning…' : 'Rescan');
+    const glyph = stopping ? 'stop' : scanFeedback
+      ? scanFeedback === SCAN_RESULTS.done ? 'check' : scanFeedback === SCAN_RESULTS.cancelled ? 'stop' : 'warning'
+      : starting || busy ? 'scan-dot' : 'rescan';
+    if (scanLabel.textContent !== label) {
+      scanLabel.textContent = label;
+      const href = '/icons.svg#' + glyph;
+      if (scanIcon.getAttribute('href') !== href) scanIcon.setAttribute('href', href);
+      scanMotion?.cancel();
+      scanMotion = scanContent.animate(
+        [{ opacity: .65, translate: scanReducedMotion.matches ? 'none' : '0 2px' }, { opacity: 1, translate: 'none' }],
+        { duration: 160, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+      );
+    }
+    const announcement = label === 'Rescan' ? '' : label;
     if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
     scanStop.hidden = !busy || stopping || !!scanRequest;
-    rescanBtn.title = scanStop.hidden ? 'Rescan library' : 'Stop scan';
-    rescanBtn.classList.toggle('scan-active', busy || !!scanRequest || !!scanFeedback);
-    rescanBtn.classList.toggle('scanning', busy && !stopping);
+    rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label : 'Rescan library';
+    rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
+    rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
     if (stopped || stopping || scanRequest) rescanBtn.setAttribute('aria-disabled', 'true');
     else rescanBtn.removeAttribute('aria-disabled');
   }
@@ -121,8 +139,9 @@
 
   function renderScan(s = {}) {
     if (s.state !== scanState) {
+      const initialDone = !scanState && s.state === 'done' && scanRequest !== 'start';
       scanState = s.state;
-      showScanFeedback(SCAN_RESULTS[scanState] || '');
+      showScanFeedback(initialDone ? '' : SCAN_RESULTS[scanState] || '');
     }
     syncScanButton();
     renderKV($('kv-scan'), scanRows(s));
@@ -274,9 +293,9 @@
       const r = await fetch(stop ? '/api/scan/cancel' : '/api/rescan', {
         method: 'POST', headers: { 'X-Archive': '1' },
       });
-      if (!r.ok && r.status !== 409) showScanFeedback(error);
+      if (!r.ok && r.status !== 409 && !scanFeedback) showScanFeedback(error);
     } catch (_) {
-      showScanFeedback(error);
+      if (!scanFeedback) showScanFeedback(error);
     } finally {
       scanRequest = '';
       syncScanButton();

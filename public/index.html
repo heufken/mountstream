@@ -26,8 +26,10 @@
           aria-label="Privacy: blur thumbnails" title="Blur thumbnails. Press ` to cover Archive."><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"/></svg><span>Privacy</span></button>
         <button id="btnStatus" class="btn icon-btn" type="button" title="Status" aria-label="Status" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg></button>
         <button id="btnRescan" class="btn" type="button" title="Rescan library">
-          <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
-          <span id="scanLabel">Rescan</span><span id="scanStop" class="scan-stop" hidden>Stop</span>
+          <span id="scanContent" class="scan-content">
+            <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
+            <span id="scanLabel">Rescan</span><span id="scanStop" class="scan-stop" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#stop"/></svg>Stop</span>
+          </span>
         </button>
         <span id="scanAnnouncement" class="sr-only" role="status"></span>
         <button id="btnQuit" class="btn btn-danger icon-btn" type="button" aria-label="Quit Archive" title="Quit Archive"><svg class="icon" aria-hidden="true"><use href="/icons.svg#quit"/></svg></button>
@@ -63,8 +65,8 @@
         </select>
         <button id="btnShuffle" class="btn icon-btn" type="button" aria-label="Shuffle videos" title="Re-roll shuffle"><svg class="icon" aria-hidden="true"><use href="/icons.svg#shuffle"/></svg></button>
         <div class="seg" role="group" aria-label="Library layout">
-          <button id="btnViewGrid" class="btn" type="button" aria-pressed="true">Grid</button>
-          <button id="btnViewList" class="btn" type="button" aria-pressed="false">List</button>
+          <button id="btnViewGrid" class="btn" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"/></svg>Grid</button>
+          <button id="btnViewList" class="btn" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#list"/></svg>List</button>
         </div>
         <button id="btnView" class="btn menu-trigger" type="button" popovertarget="viewMenu" aria-label="View" title="Thumbnail size">View<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
         <div id="viewMenu" class="pop-menu" popover aria-label="Thumbnail size">

@@ -1,10 +1,24 @@
 /* Archive · public/style.css · added in M1 (library UI in M4, curation in M5, player in M6, visual pass in M7) */
+@font-face {
+  font-family: Inter;
+  src: url("/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/space-grotesk-latin.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
 :root {
   color-scheme: dark light;
   --bg: #0c0d10; --bg-2: #101216; --panel: #14161a; --panel-2: #1d2026;
   --line: #292c32; --line-2: #464a52; --fg: #ecedef; --mut: #a3a8b1;
   --acc: #f2a93b; --ink: #14100a; --ok: #43d19a; --warn: #f2a93b; --bad: #ff7a7a;
   --radius: 12px; --radius-sm: 8px; --shadow: 0 18px 46px rgb(0 0 0 / .5);
+  --font-ui: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   scrollbar-gutter: stable;
 }
 @media (prefers-color-scheme: light) {
@@ -18,7 +32,7 @@
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; color: var(--fg); background: var(--bg);
-  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  font: 14px/1.5 var(--font-ui); }
 body:has(dialog[open]) { overflow: hidden; }
 ::selection { background: var(--acc); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; }
@@ -28,7 +42,8 @@ body:has(dialog[open]) { overflow: hidden; }
 
 .bar { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
 .bar-inner { min-height: 65px; display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; }
-.brand { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; letter-spacing: -.04em; }
+.brand, .library h1 { font-family: "Space Grotesk", var(--font-ui); }
+.brand { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 600; letter-spacing: -.04em; }
 .brand .icon { width: 29px; height: 29px; color: var(--acc); }
 .utilities, .library-tools, .collections { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .utilities { justify-content: flex-end; }
@@ -37,11 +52,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .chip-wait { color: var(--mut); }
 .chip-warn { color: var(--warn); }
 .chip-bad { color: var(--bad); }
-button.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line));
+#btnRescan.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line));
   background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
-.scan-stop { padding-inline-start: 6px; border-inline-start: 1px solid currentColor; font-size: 12px; }
-.scanning .scan-icon { animation: scan-pulse 1.4s ease-in-out infinite; }
-@keyframes scan-pulse { 50% { opacity: .42; scale: .72; } }
+.scan-content, .scan-stop { display: inline-flex; align-items: center; gap: 6px; }
+.scan-stop { gap: 3px; padding-inline-start: 6px; border-inline-start: 1px solid currentColor; font-size: 12px; }
+.scan-stop .icon { width: 11px; height: 11px; }
+.scanning .scan-icon { animation: scan-pulse 1.6s ease-in-out infinite; }
+@keyframes scan-pulse { 50% { opacity: .42; scale: .75; } }
 
 .btn, .select { font: inherit; padding: 6px 11px; border-radius: var(--radius-sm); cursor: pointer; text-decoration: none;
   background: var(--panel); color: var(--fg); border: 1px solid var(--line); }
@@ -53,6 +70,12 @@ button.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--a
 .utilities > .btn, .library-tools > .btn, #btnFilters { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .btn.icon-btn { width: 36px; padding: 0; justify-content: center; }
 .menu-trigger { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.menu-trigger:has(~ .pop-menu:popover-open) .icon { rotate: 180deg; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.utilities, .library-tools) > .btn { transition: scale 140ms var(--ease-out); }
+  :is(.utilities, .library-tools) > .btn:not(:disabled, [aria-disabled="true"]):active { scale: .97; }
+  .menu-trigger:not(:focus-visible) .icon { transition: rotate 150ms var(--ease-out); }
+}
 .search { display: flex; flex: 1 1 420px; max-width: 510px; align-items: center; gap: 7px; min-width: 0;
   padding: 0 8px 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--mut); }
 .search:focus-within { border-color: var(--acc); }
@@ -72,7 +95,7 @@ button.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--a
 }
 
 .library { min-width: 0; padding-block: 24px 46px; }
-.library h1 { margin: 0 0 12px; font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -.05em; font-weight: 680; }
+.library h1 { margin: 0 0 12px; font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -.05em; font-weight: 600; }
 .library-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; border-bottom: 1px solid var(--line); }
 .collections { align-self: stretch; align-items: stretch; gap: 17px; }
 .collections > .btn { min-height: 43px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
@@ -104,7 +127,8 @@ button.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--a
   #viewMenu { position-area: bottom span-left; }
 }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.seg .btn { border: 0; border-radius: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; }
+.seg .btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; }
+.seg .icon { width: 14px; height: 14px; }
 .seg .btn:first-child { border-radius: 7px 0 0 7px; }
 .seg .btn:last-child { border-inline-start: 1px solid var(--line); border-radius: 0 7px 7px 0; }
 .seg .btn[aria-pressed="true"] { color: var(--acc); background: var(--panel-2); }
@@ -200,6 +224,10 @@ button.scan-active { color: var(--acc); border-color: color-mix(in srgb, var(--a
   .vcard :is(.vacts, .vplay, .vsel) { transition: opacity 125ms ease; }
   .vcard:hover :is(.vacts, .vsel) { opacity: 1; pointer-events: auto; }
   .vcard:hover .vplay { opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    .vcard .vplay { scale: .95; transition: opacity 125ms ease, scale 150ms var(--ease-out); }
+    .vcard:is(:hover, :focus-visible) .vplay { scale: 1; }
+  }
   .vcard:is(:focus-visible, :has(:focus-visible)) :is(.vacts, .vplay, .vsel) { transition: none; }
 }
 @media (hover: none), (pointer: coarse) {
