@@ -246,3 +246,40 @@ for (const rule of ['count', 'time']) {
     assert.equal(clean.fileIndex['deleted-copy.mp4'], undefined);
   });
 }
+
+for (const targetFirst of [false, true]) {
+  test(`cancelled checkpoint transfers a replacement with its new group ${targetFirst ? 'first' : 'second'}`, async (t) => {
+    const { cfg, abs, before, state } = await fixture(t);
+    const copyId = before.fileIndex['copy.mp4'].id;
+    const targetId = before.fileIndex['target.mp4'].id;
+    const oldId = before.fileIndex['replace.mp4'].id;
+    before.fileIndex['replace.mp4'].id = copyId;
+    before.videos[copyId].paths.push(...before.videos[oldId].paths);
+    delete before.videos[oldId];
+    library.save(cfg, before);
+    if (targetFirst) fs.writeFileSync(abs('0-target.mp4'), TARGET);
+    cfg.scanThreads = 1;
+    scanner.init(cfg, state);
+
+    const checkpoints = [];
+    let stopped;
+    observeSaves(t, (config, index) => {
+      if (index.scan.state !== 'scanning' || index.scan.phase !== 'enrich' ||
+          !index.videos[targetId].paths.some((p) => p.rel === 'replace.mp4')) return;
+      checkpoints.push(library.load(config));
+      if (index.scan.done === 2) stopped = scanner.stop('cancelled');
+    });
+
+    assert.equal((await scanner.start()).state, 'cancelled');
+    assert.equal(await stopped, true);
+    assert.equal(checkpoints[0].scan.done, targetFirst ? 1 : 2);
+    const cancelled = library.load(cfg);
+    assert.equal(cancelled.scan.state, 'cancelled');
+    for (const catalog of [...checkpoints, cancelled]) {
+      assert.equal(catalog.fileIndex['replace.mp4'].id, targetId);
+      assert.ok(catalog.videos[targetId].paths.some((p) => p.rel === 'replace.mp4'));
+      assert.ok(!catalog.videos[copyId].paths.some((p) => p.rel === 'replace.mp4'));
+      assert.ok(catalog.videos[copyId].paths.some((p) => p.rel === 'deleted-copy.mp4'));
+    }
+  });
+}
