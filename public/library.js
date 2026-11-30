@@ -603,18 +603,35 @@
     updateBulkBar();
   }
 
-  async function savePatches(patches) {
-    const ids = Object.keys(patches);
-    if (!ids.length) return;
-    let hiddenChanged = false;
-    for (const id of ids) {
-      if ('hidden' in patches[id]) hiddenChanged = true;
-      localPatch(id, patches[id]);
+  function affectsResults(patch) {
+    if ('hidden' in patch || (sort === 'recent' && 'lastPlayed' in patch)) return true;
+    return parsed.terms.some((term) => {
+      if (term.field === 'tag') return 'tags' in patch;
+      if (term.field !== 'is') return false;
+      return ('fav' in patch && term.values.includes('fav')) ||
+        ('seen' in patch && (term.values.includes('seen') || term.values.includes('unseen')));
+    });
+  }
+
+  function applyCurationPatches(patches) {
+    const cards = [];
+    let rebuild = false;
+    let tagsChanged = false;
+    for (const [id, patch] of Object.entries(patches)) {
+      localPatch(id, patch);
+      rebuild ||= affectsResults(patch);
+      if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
+      tagsChanged ||= 'tags' in patch;
     }
-    if (hiddenChanged) apply({ write: false });
-    else refreshCards(ids);
-    updateCurationInfo();
-    renderTagList();
+    if (rebuild) apply({ write: false });
+    else if (cards.length) refreshCards(cards);
+    if (cards.length) updateCurationInfo();
+    if (tagsChanged) renderTagList();
+  }
+
+  async function savePatches(patches) {
+    if (!Object.keys(patches).length) return;
+    applyCurationPatches(patches);
     try {
       const res = await fetch('/api/state', {
         method: 'PATCH',
@@ -1330,13 +1347,7 @@
   window.addEventListener('archive:state', (e) => {
     const detail = e.detail || {};
     if (!detail.id) return;
-    const patch = detail.patch || {};
-    localPatch(detail.id, patch);
-    if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) {
-      updateCurationInfo();
-      renderTagList();
-      refreshCards([detail.id]);
-    }
+    applyCurationPatches({ [detail.id]: detail.patch || {} });
   });
 
   grid.addEventListener('change', (e) => {
