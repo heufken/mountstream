@@ -102,7 +102,7 @@ provide the separate app-mode profile.
 | "External mount" | `X:` was already mounted, so Archive leaves it alone. New uploads appear only after that mount is restarted; `Rescan` cannot refresh a mount Archive does not own. |
 | "Scan error" / "Scan stalled" | Check the log and press `Rescan` after the source recovers. An incomplete read keeps unverified catalog entries. A dead mount can trigger the 180 s watchdog. |
 | "State not saved" | The `data\` folder is unwritable or full. Free space or fix permissions. Archive retries every 10 s, retries immediately on the next edit, and retries on shutdown; export state before quitting if the error persists. |
-| Ghost `X:` after a crash | Run `Archive.exe --drive-removed X:` once. The next start also kills a stale rclone recorded in `data\rclone.pid`. |
+| Ghost `X:` after a crash | Run `Archive.exe --drive-removed X:` once. On restart, Archive only stops an orphaned rclone process whose recorded identity it can verify. |
 | "Session expired" | The server restarted and rotated the launch key. Close the window and start `Archive.exe` again. |
 | No thumbnails / "Previews failed" | Check the ffmpeg lines in the log. Thumbnails need a readable video; previews need a known duration. A rescan retries failures. |
 | `.ts` will not play or seek is slow | Remux starts ffmpeg at the seek point and re-encodes audio to AAC. If the codec is unsupported (for example HEVC without a decoder), use "Open in VLC". |
