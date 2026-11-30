@@ -17,9 +17,13 @@
   const pathBtn = $('btnPath');
   const sentinel = $('sentinel');
   const bulkBar = $('bulkBar');
+  const bulkActionsBtn = $('btnBulkActions');
   const bulkControls = $('bulkControls');
   const bulkMenu = $('bulkMenu');
   const bulkNotice = $('bulkNotice');
+  const bulkNoticeTint = $('bulkNoticeTint');
+  const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const bulkMessage = $('bulkMessage');
   const bulkUndoBtn = $('btnUndoHide');
   const bulkDismissBtn = $('btnDismissBulk');
@@ -75,6 +79,7 @@
   const items = Object.create(null);
   const selectedIds = new Set();
   let undoHiddenIds = [];
+  let bulkNoticeMotion;
   let hiddenBusy = false;
   let savedSearches = [];
   let tagTarget = null;
@@ -935,6 +940,8 @@
   }
 
   function showBulkNotice(message = '') {
+    bulkNoticeMotion?.cancel();
+    delete bulkNotice.dataset.hideConfirmed;
     const count = undoHiddenIds.length;
     bulkMessage.textContent = message || (count ? count + (count === 1 ? ' video hidden.' : ' videos hidden.') : '');
     bulkNotice.hidden = !bulkMessage.textContent;
@@ -955,8 +962,15 @@
     showBulkNotice(saved
       ? (hidden ? '' : 'Restored ' + ids.length + (ids.length === 1 ? ' video.' : ' videos.'))
       : (hidden ? 'Could not hide videos.' : 'Could not restore videos.'));
+    if (saved && hidden) {
+      bulkNotice.dataset.hideConfirmed = '';
+      bulkNoticeMotion = bulkNoticeTint.animate(
+        [{ opacity: reducedMotion.matches ? .75 : 0 }, { opacity: 1 }],
+        { duration: 160, easing: easeOut },
+      );
+    }
     const active = document.activeElement;
-    if (focused && (active === document.body || active === trigger || active === qInput || active === $('btnBulkActions'))) {
+    if (focused && (active === document.body || active === trigger || active === qInput || active === bulkActionsBtn)) {
       (bulkUndoBtn.hidden ? bulkDismissBtn : bulkUndoBtn).focus({ preventScroll: true });
     }
   }
@@ -1482,6 +1496,38 @@
     savePrefs({ view: 'list' });
   });
 
+  function animatePointerOpen(trigger, menu) {
+    let opening;
+    menu.addEventListener('beforetoggle', (event) => {
+      if (event.newState === 'closed') {
+        opening?.cancel();
+        opening = null;
+      }
+    });
+    trigger.addEventListener('click', (event) => {
+      if (!event.detail || event.defaultPrevented || menu.matches(':popover-open')) return;
+      event.preventDefault();
+      menu.showPopover({ source: trigger });
+
+      let frames = [{ opacity: .9 }, { opacity: 1 }];
+      if (!reducedMotion.matches && CSS.supports('position-area', 'bottom span-right')) {
+        const anchor = trigger.getBoundingClientRect();
+        const panel = menu.getBoundingClientRect();
+        const x = anchor.x + anchor.width / 2 < panel.x + panel.width / 2 ? 'left' : 'right';
+        const y = anchor.y + anchor.height / 2 < panel.y + panel.height / 2 ? 'top' : 'bottom';
+        const transformOrigin = x + ' ' + y;
+        frames = [
+          { opacity: .8, transform: 'scale(.97)', transformOrigin },
+          { opacity: 1, transform: 'scale(1)', transformOrigin },
+        ];
+      }
+      opening = menu.animate(frames, { duration: 160, easing: easeOut });
+    });
+  }
+
+  animatePointerOpen(viewBtn, viewMenu);
+  animatePointerOpen(bulkActionsBtn, bulkMenu);
+
   viewMenu.addEventListener('click', (event) => {
     const option = event.target.closest('[data-density]');
     if (!option) return;
@@ -1644,7 +1690,7 @@
     if (kind === 'hide') {
       bulkMenu.hidePopover();
       const newlyHidden = ids.filter((id) => !items[id]?.hidden);
-      if (newlyHidden.length) changeBulkHidden(newlyHidden, true, $('btnBulkActions'), true);
+      if (newlyHidden.length) changeBulkHidden(newlyHidden, true, bulkActionsBtn, true);
       else clearSelection();
       return;
     }

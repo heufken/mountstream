@@ -41,7 +41,9 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   PiP. Press it again to uncover.
 - Click a video to play. **Up next** follows the current results. **Back to library** returns to the
   original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
-- **Status** shows mount, scan, previews, state-save health, and logs. The hover scrub setting is there too.
+- **Status** briefly shows mount progress and healthy outcomes, then returns to a colored icon.
+  Warnings and errors stay visible where space allows. Open Status for the full message, mount,
+  scan, previews, state-save health, logs, and the hover scrub setting.
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
 - `Rescan` refreshes the rclone directory cache for managed mounts, then scans.

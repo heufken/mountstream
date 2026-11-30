@@ -21,10 +21,14 @@
         <kbd aria-hidden="true">/</kbd>
       </form>
       <div class="utilities">
-        <span id="chip" class="chip chip-wait" role="status">Connecting...</span>
         <button id="chkBlur" class="btn btn-toggle" type="button" aria-pressed="false"
           aria-label="Privacy: blur thumbnails" title="Blur thumbnails. Press ` to cover Archive."><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"/></svg><span>Privacy</span></button>
-        <button id="btnStatus" class="btn icon-btn" type="button" title="Status" aria-label="Status" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg></button>
+        <button id="btnStatus" class="btn status-pill" type="button" title="Status: Connecting..." aria-label="Status" aria-describedby="statusAnnouncement" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false" data-kind="wait">
+          <span id="statusTint" class="status-tint" aria-hidden="true"></span>
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg>
+          <span id="statusHealth" class="status-health" aria-hidden="true">Connecting...</span>
+        </button>
+        <span id="statusAnnouncement" class="sr-only" role="status">Connecting...</span>
         <button id="btnRescan" class="btn" type="button" title="Rescan library">
           <span id="scanContent" class="scan-content">
             <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
@@ -98,6 +102,7 @@
           </div>
         </div>
         <div id="bulkNotice" class="bulk-actions" hidden>
+          <span id="bulkNoticeTint" class="bulk-notice-tint" aria-hidden="true"></span>
           <span id="bulkMessage" role="status"></span>
           <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
           <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
@@ -161,6 +166,7 @@
       <form method="dialog"><button class="btn" autofocus>Done</button></form>
     </div>
     <p class="status-options">
+      <span id="statusHealthDetail">Connecting...</span>
       <span id="libState" class="muted"></span>
       <label class="ctl"><input id="chkScrub" type="checkbox"> Hover scrub</label>
       <span id="previewState" class="muted small"></span>

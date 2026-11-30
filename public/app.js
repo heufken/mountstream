@@ -3,13 +3,19 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const chip = $('chip');
+  const statusBtn = $('btnStatus');
+  const statusIcon = statusBtn.querySelector('use');
+  const statusHealth = $('statusHealth');
+  const statusHealthDetail = $('statusHealthDetail');
+  const statusAnnouncement = $('statusAnnouncement');
+  const statusTint = $('statusTint');
+  const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
   const logEl = $('log');
   const overlay = $('overlay');
   const rescanBtn = $('btnRescan');
   const scanContent = $('scanContent');
   const scanIcon = scanContent.querySelector('use');
-  const scanReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const scanLabel = $('scanLabel');
   const scanStop = $('scanStop');
   const scanAnnouncement = $('scanAnnouncement');
@@ -26,14 +32,35 @@
   let scanFeedback = '';
   let scanFeedbackTimer;
   let scanMotion;
+  let statusMotion;
+  let statusFeedbackTimer;
+  const FEEDBACK_MS = 3500;
   const SCAN_RESULTS = {
     done: 'Scan complete', cancelled: 'Scan stopped', interrupted: 'Scan interrupted',
     stalled: 'Scan stalled', error: 'Scan failed',
   };
 
-  function setChip(kind, text) {
-    chip.className = 'chip chip-' + kind;
-    if (chip.textContent !== text) chip.textContent = text;
+  function setStatusPill(kind, text, brief = kind === 'ok') {
+    const textChanged = statusHealth.textContent !== text;
+    if (!textChanged && statusBtn.dataset.kind === kind) return;
+
+    statusMotion?.cancel();
+    clearTimeout(statusFeedbackTimer);
+    statusBtn.dataset.kind = kind;
+    const href = kind === 'bad' || (kind === 'warn' && !brief) ? '/icons.svg#warning' : '/icons.svg#status';
+    if (statusIcon.getAttribute('href') !== href) statusIcon.setAttribute('href', href);
+    if (textChanged) {
+      statusBtn.title = 'Status: ' + text;
+      statusHealth.textContent = text;
+      statusHealthDetail.textContent = text;
+      statusAnnouncement.textContent = text;
+    }
+    statusHealth.hidden = false;
+    if (brief) statusFeedbackTimer = setTimeout(() => { statusHealth.hidden = true; }, FEEDBACK_MS);
+    statusMotion = kind === 'wait' || kind === 'warn' ? statusTint.animate(
+      [{ opacity: reducedMotion.matches ? .9 : .65 }, { opacity: 1 }],
+      { duration: 160, easing: easeOut },
+    ) : null;
   }
 
   function showOverlay(title, text) {
@@ -86,7 +113,7 @@
     if (s.state && s.state.lastError) return ['bad', 'State not saved'];
     if (s.mount && s.mount.refreshWarning) return ['warn', 'Using cached directory list'];
     const m = s.mount ? s.mount.state : '';
-    if (m === 'starting') return ['warn', 'Mounting...'];
+    if (m === 'starting') return ['warn', 'Mounting...', true];
     if (m === 'idle') return ['warn', 'Starting...'];
     if (m === 'stopping') return ['warn', 'Stopping...'];
     if (m === 'mounted') return ['ok', 'Mounted'];
@@ -99,7 +126,7 @@
     return scanState === 'starting' || scanState === 'scanning';
   }
 
-  function syncScanButton() {
+  function syncScanButton(requestedStart = false) {
     const stopping = !stopped && (scanState === 'stopping' || scanRequest === 'stop');
     const busy = !stopped && (scanning() || stopping);
     const starting = !stopped && (scanState === 'starting' || (!busy && scanRequest === 'start'));
@@ -108,15 +135,19 @@
     const glyph = stopping ? 'stop' : scanFeedback
       ? scanFeedback === SCAN_RESULTS.done ? 'check' : scanFeedback === SCAN_RESULTS.cancelled ? 'stop' : 'warning'
       : starting || busy ? 'scan-dot' : 'rescan';
-    if (scanLabel.textContent !== label) {
+    const previousLabel = scanLabel.textContent;
+    if (previousLabel !== label) {
       scanLabel.textContent = label;
       const href = '/icons.svg#' + glyph;
       if (scanIcon.getAttribute('href') !== href) scanIcon.setAttribute('href', href);
       scanMotion?.cancel();
-      scanMotion = scanContent.animate(
-        [{ opacity: .65, translate: scanReducedMotion.matches ? 'none' : '0 2px' }, { opacity: 1, translate: 'none' }],
-        { duration: 160, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
-      );
+      const began = (label === 'Starting…' || label === 'Scanning…') &&
+        (requestedStart || previousLabel === 'Rescan');
+      const outcome = scanFeedback && label === scanFeedback;
+      scanMotion = began || outcome ? scanContent.animate(
+        [{ opacity: .65, translate: reducedMotion.matches ? 'none' : '0 2px' }, { opacity: 1, translate: 'none' }],
+        { duration: 160, easing: easeOut },
+      ) : null;
     }
     const announcement = label === 'Rescan' ? '' : label;
     if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
@@ -134,7 +165,7 @@
     if (text) scanFeedbackTimer = setTimeout(() => {
       scanFeedback = '';
       syncScanButton();
-    }, 3500);
+    }, FEEDBACK_MS);
   }
 
   function renderScan(s = {}) {
@@ -162,8 +193,7 @@
 
   function renderStatus(s) {
     if (s.privacy) privacy = Object.assign({}, privacy, s.privacy);
-    const c = chipFor(s);
-    setChip(c[0], c[1]);
+    setStatusPill(...chipFor(s));
     renderKV($('kv-server'), [
       ['Version', s.version], ['Uptime', fmtDuration(s.uptimeSec)],
       ['PID', s.pid], ['Node', s.node], ['Port', s.port],
@@ -209,7 +239,7 @@
     if (es) es.close();
     showScanFeedback('');
     syncScanButton();
-    setChip('bad', chipText);
+    setStatusPill('bad', chipText);
     showOverlay(title, text);
   }
 
@@ -221,7 +251,7 @@
       let hello = null;
       try { hello = await fetch('/api/hello', { cache: 'no-store' }); } catch (_) { hello = null; }
       if (!hello || !hello.ok) {
-        setChip('warn', 'Server not responding...');
+        setStatusPill('warn', 'Server not responding...');
         // try once more shortly; EventSource keeps retrying by itself
         await new Promise((r) => setTimeout(r, 4000));
         let again = null;
@@ -233,7 +263,7 @@
       if (st.status === 401) {
         stopWith('Session expired', 'The server was restarted. Close this window and start Archive again.', 'Session expired');
       } else {
-        setChip('warn', 'Reconnecting...');
+        setStatusPill('warn', 'Reconnecting...');
       }
     } finally {
       diagnosing = false;
@@ -255,7 +285,7 @@
     });
     es.onerror = () => {
       if (stopped) return;
-      setChip('warn', 'Reconnecting...');
+      setStatusPill('warn', 'Reconnecting...');
       diagnose();
     };
   }
@@ -287,7 +317,7 @@
     const stop = scanning();
     scanRequest = stop ? 'stop' : 'start';
     showScanFeedback('');
-    syncScanButton();
+    syncScanButton(!stop);
     const error = stop ? 'Could not stop scan' : 'Rescan failed';
     try {
       const r = await fetch(stop ? '/api/scan/cancel' : '/api/rescan', {
@@ -303,7 +333,6 @@
   });
 
   const statusPanel = $('statusPanel');
-  const statusBtn = $('btnStatus');
 
   statusBtn.addEventListener('click', () => {
     statusPanel.showModal();
