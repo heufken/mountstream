@@ -62,6 +62,56 @@ function writeIdentity(pidFile, record = IDENTITY) {
   fs.writeFileSync(pidFile, JSON.stringify(record));
 }
 
+for (const way of ['deadline', 'child exit', 'stop']) {
+  test(`mount readiness unblocks a pending root read on ${way}`, { timeout: 2000 }, async (t) => {
+    let read;
+    const reading = new Promise((resolve) => { read = resolve; });
+    let finishRead;
+    const pendingRead = new Promise((resolve) => { finishRead = resolve; });
+    t.after(() => finishRead([]));
+    t.mock.method(fs.promises, 'readdir', () => {
+      read();
+      return pendingRead;
+    });
+    const c = Object.assign(new EventEmitter(), { pid: IDENTITY.pid, exitCode: null, stderr: new PassThrough() });
+    const exit = () => { c.exitCode = 0; c.emit('exit', 0, null); };
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const f = fixture(t, {
+      drive: false,
+      spawn: () => {
+        if (way === 'deadline') now += 89990;
+        return c;
+      },
+      probe: (command) => {
+        if (command === 'taskkill') {
+          exit();
+          return { status: 0 };
+        }
+        return { status: 0, stdout: JSON.stringify(IDENTITY) };
+      },
+    });
+    const starting = f.start();
+    await reading;
+    if (way === 'deadline') now += 10;
+    if (way === 'child exit') exit();
+    if (way === 'stop') {
+      t.mock.method(http, 'request', () => {
+        exit();
+        throw new Error('rclone exited before accepting quit');
+      });
+      await f.stop();
+    }
+    await starting;
+    const expected = way === 'stop' ? 'unmounted' : 'error';
+    assert.equal(f.state.state, expected);
+    assert.equal(f.probes.filter(([command]) => command === 'taskkill').length, way === 'deadline' ? 1 : 0);
+    finishRead([]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(f.state.state, expected);
+  });
+}
+
 test('legacy and invalid PID files do not trigger a process probe', async (t) => {
   for (const [name, record] of [
     ['legacy', IDENTITY.pid],
