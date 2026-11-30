@@ -110,6 +110,7 @@ provide the separate app-mode profile.
 | `.ts` will not play or seek is slow | Remux starts ffmpeg at the seek point and re-encodes audio to AAC. If the codec is unsupported (for example HEVC without a decoder), use "Open in VLC". |
 | High CPU / disk use | Previews pause during playback and scans. Stop the scan or turn off `Hover scrub`. The rclone VFS cache is capped by `rcloneCacheMaxSize`. |
 | Need a clean library rebuild | Quit, move `data\library.json` aside, start Archive and rescan. Keep `state.json`: curation is keyed by content ID. |
+| Cannot read `library.json` at startup | Restore read access to `data\library.json`, then relaunch. Archive stops before scanning and leaves the existing catalog untouched. |
 | Cannot read curation state at startup | Quit, preserve the unreadable `data\state.json`, and restore a known-good state backup before restarting. Archive will not overwrite unreadable state. |
 
 Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,

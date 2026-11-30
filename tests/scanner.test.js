@@ -67,6 +67,27 @@ function failWhen(t, object, method, predicate) {
   t.after(() => { object[method] = original; });
 }
 
+test('scanner startup preserves an unreadable catalog until it can be loaded', async (t) => {
+  const { cfg, before } = await fixture(t);
+  const file = path.join(cfg.dataDir, 'library.json');
+  const original = fs.readFileSync(file);
+  let unreadable = true;
+  failWhen(t, fs, 'readFileSync', (target) => unreadable && target === file);
+
+  assert.throws(() => scanner.init(cfg, {}), /EIO/);
+  unreadable = false;
+  assert.deepEqual(fs.readFileSync(file), original);
+  scanner.init(cfg, {});
+  assert.deepEqual(scanner.getLibrary(), before);
+});
+
+test('scanner startup succeeds without a catalog', async (t) => {
+  const { cfg } = await fixture(t);
+  cfg.dataDir = path.join(cfg.dataDir, 'first-run');
+  scanner.init(cfg, {});
+  assert.equal(scanner.compact().count, 0);
+});
+
 for (const kind of ['readdir', 'stat', 'hash', 'index']) {
   test(`partial scan preserves prior paths after ${kind} failure`, async (t) => {
     const { cfg, abs, before, state } = await fixture(t);
