@@ -46,7 +46,7 @@ test('preview frame count is clamped', () => {
   assert.equal(previews.framesFor({}), 6);
 });
 
-test('reveal and VLC resolve the requested copy index', (t) => {
+test('reveal and VLC resolve the requested copy index', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('reveal/VLC are Windows-only');
     return;
@@ -84,13 +84,13 @@ test('reveal and VLC resolve the requested copy index', (t) => {
     end() {},
   };
   const req = { method: 'POST' };
-  media.reveal(req, res, new URL('http://127.0.0.1/api/reveal/' + ID + '?p=1'), ID);
+  await media.reveal(req, res, new URL('http://127.0.0.1/api/reveal/' + ID + '?p=1'), ID);
   assert.equal(res.code, 202);
   assert.equal(calls[0].cmd, 'explorer.exe');
   assert.equal(calls[0].args[0], '/select,"' + second + '"');
   assert.equal(calls[0].options.windowsVerbatimArguments, true);
 
-  media.openVlc(req, res, new URL('http://127.0.0.1/api/vlc/' + ID + '?p=0'), ID);
+  await media.openVlc(req, res, new URL('http://127.0.0.1/api/vlc/' + ID + '?p=0'), ID);
   assert.equal(res.code, 202);
   assert.equal(calls[1].cmd, vlc);
   assert.deepEqual(calls[1].args, [first]);

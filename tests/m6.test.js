@@ -28,9 +28,9 @@ function videoFor(rel, ext, size) {
 
 function httpServer(handler) {
   return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
-      handler(req, res, url);
+      await handler(req, res, url);
     });
     server.listen(0, '127.0.0.1', () => {
       resolve({
@@ -53,7 +53,7 @@ test('parseRange handles open, suffix, clamped and invalid ranges', () => {
   assert.deepEqual(media.parseRange('bytes=0-1,4-5', 1000), { invalid: true });
 });
 
-test('resolvePath uses library paths, explicit index and reachable copies', (t) => {
+test('resolvePath uses library paths, explicit index and reachable copies', async (t) => {
   const tmp = tempRoot();
   t.after(tmp.cleanup);
   const sourceRoot = path.join(tmp.dir, 'source');
@@ -69,15 +69,15 @@ test('resolvePath uses library paths, explicit index and reachable copies', (t) 
     ],
   };
   media.init({ ...tmp.cfg, sourceRoot }, () => ({ videos: { [ID]: video } }));
-  assert.equal(media.resolvePath(video, -1).file, good);
-  assert.equal(media.resolvePath(video, 1).file, good);
-  assert.equal(media.resolvePath(video, 0).file, good, 'falls back to the next copy');
-  assert.equal(media.resolvePath({ id: ID, paths: [] }, -1), null);
+  assert.equal((await media.resolvePath(video, -1)).file, good);
+  assert.equal((await media.resolvePath(video, 1)).file, good);
+  assert.equal((await media.resolvePath(video, 0)).file, good, 'falls back to the next copy');
+  assert.equal(await media.resolvePath({ id: ID, paths: [] }, -1), null);
 
   const outside = path.join(tmp.dir, 'outside.mp4');
   fs.writeFileSync(outside, 'x');
   const evil = { id: ID, paths: [{ rel: '..' + path.sep + 'outside.mp4', ext: 'mp4' }] };
-  assert.equal(media.resolvePath(evil, -1), null);
+  assert.equal(await media.resolvePath(evil, -1), null);
 });
 
 test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {

@@ -313,11 +313,12 @@ function handleEvents(req, res) {
   res.on('error', done);
 }
 
-function onRequest(req, res) {
+async function onRequest(req, res) {
   try {
-    handleRequest(req, res);
+    await handleRequest(req, res);
   } catch (e) {
     log.error('Request failed: ' + req.method + ' ' + (req.url || ''), e);
+    if (res.destroyed) return;
     if (!res.headersSent) sendJson(res, 500, { error: 'internal error' });
     else try { res.destroy(); } catch (_) { /* ignore */ }
   }
