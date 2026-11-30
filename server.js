@@ -377,10 +377,11 @@ function handleRequest(req, res) {
 
   if (p === '/api/rescan') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
+    if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
     if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
     sendJson(res, 202, { ok: true, started: true });
     scanner.start({ refresh: true })
-      .then(() => { if (cfg.hoverScrub) previews.start(); })
+      .then(() => { if (!shuttingDown && cfg.hoverScrub) previews.start(); })
       .catch((e) => log.error('Rescan failed', e));
     return undefined;
   }
@@ -406,6 +407,7 @@ function handleRequest(req, res) {
   if (p === '/api/previews') {
     if (method === 'GET' || method === 'HEAD') return sendJson(res, 200, previews.status());
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
+    if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
     const on = url.searchParams.get('on') === '1';
     cfg.hoverScrub = on;
     if (on) previews.start();
@@ -502,7 +504,7 @@ async function boot() {
     broadcast('status', statusSnapshot());
     return;
   }
-  if (state.mount.state === 'error') return;
+  if (shuttingDown || state.mount.state === 'error') return;
   try {
     await scanner.start();
   } catch (e) {
@@ -514,7 +516,7 @@ async function boot() {
     broadcast('status', statusSnapshot());
     return;
   }
-  if (cfg.hoverScrub) previews.start();
+  if (!shuttingDown && cfg.hoverScrub) previews.start();
 }
 
 function startIdleWatch() {
