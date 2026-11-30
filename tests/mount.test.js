@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
@@ -17,15 +18,17 @@ const IDENTITY = {
 };
 const realSpawnSync = cp.spawnSync;
 
-function fixture(t, { drive = true, spawn, probe } = {}) {
+function fixture(t, { drive = true, spawn, probe, rcPort } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-mount-'));
   const cfg = {
+    root: dir,
     dataDir: dir,
     sourceRoot: path.join(dir, 'source'),
     rcloneCacheDir: path.join(dir, 'cache'),
     driveLetter: 'X:',
     remote: 'test:',
     rclonePath: 'rclone',
+    rcPort,
     rcloneExtraFlags: [],
   };
   const pidFile = path.join(dir, 'rclone.pid');
@@ -52,7 +55,7 @@ function fixture(t, { drive = true, spawn, probe } = {}) {
   const mount = require(MOUNT);
   const state = {};
   mount.init(cfg, state);
-  return { dir, pidFile, state, start: mount.start, launches, probes };
+  return { dir, pidFile, state, start: mount.start, launches, probes, refresh: mount.refresh, stop: mount.stop };
 }
 
 function writeIdentity(pidFile, record = IDENTITY) {
@@ -178,3 +181,33 @@ for (const [name, live, killed, survives] of [
     assert.equal(fs.existsSync(f.pidFile), survives);
   });
 }
+
+test('cancelling a managed refresh closes its request without a cached fallback warning', { timeout: 2000 }, async (t) => {
+  const server = http.createServer((req, res) => {
+    res.write('{"result":');
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+  const f = fixture(t, {
+    drive: false,
+    rcPort: server.address().port,
+    spawn: (cfg) => {
+      fs.mkdirSync(cfg.sourceRoot);
+      return Object.assign(new EventEmitter(), { pid: IDENTITY.pid, stderr: new PassThrough() });
+    },
+    probe: () => ({ status: 0, stdout: JSON.stringify(IDENTITY) }),
+  });
+  await f.start();
+  const ac = new AbortController();
+  const received = new Promise((resolve) => server.once('request', (_, res) => resolve(res)));
+  const refresh = f.refresh(ac.signal);
+  const res = await received;
+  const closed = new Promise((resolve) => res.once('close', resolve));
+  ac.abort();
+  await assert.rejects(refresh);
+  await closed;
+  assert.equal(f.state.refreshWarning, undefined);
+});

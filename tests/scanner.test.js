@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const library = require('../lib/library');
 const scanner = require('../lib/scanner');
+const mount = require('../lib/mount');
 const { contentId } = require('../lib/util');
 
 const BLOCKED = 'nested\\blocked.mp4';
@@ -176,6 +177,28 @@ function observeSaves(t, observe) {
     observe(cfg, index);
   });
 }
+
+test('refresh reports progress and can be stopped before enumeration', { timeout: 1000 }, async (t) => {
+  const { cfg, state } = await fixture(t);
+  const progress = [];
+  scanner.init(cfg, state, { onProgress: (scan) => progress.push([scan.state, scan.phase, scan.detail]) });
+  let entered;
+  const refreshing = new Promise((resolve) => { entered = resolve; });
+  t.mock.method(mount, 'refresh', (signal) => new Promise((resolve, reject) => {
+    entered(signal);
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  const scan = scanner.start({ refresh: true });
+  const signal = await refreshing;
+  assert.deepEqual(progress[0], ['starting', 'refresh', 'Refreshing directory cache...']);
+  assert.equal(signal?.aborted, false);
+  assert.equal(await scanner.stop('cancelled'), true);
+  assert.equal(signal.aborted, true);
+  assert.equal((await scan).state, 'cancelled');
+  assert.equal(scanner.isRunning(), false);
+  assert.ok(progress.every(([, phase]) => phase === 'refresh'));
+  assert.equal(library.load(cfg).scan.state, 'cancelled');
+});
 
 test('cached rescan only writes phase markers and final state', async (t) => {
   const { cfg, state } = await fixture(t, 70);
