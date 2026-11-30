@@ -323,7 +323,7 @@
 
   function emitState(patch) {
     window.dispatchEvent(new CustomEvent('archive:state', {
-      detail: { id: current.id, item: Object.assign({}, item), patch: patch || {} },
+      detail: { id: current.id, patch },
     }));
   }
 

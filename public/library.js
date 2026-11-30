@@ -1340,9 +1340,8 @@
   window.addEventListener('archive:state', (e) => {
     const detail = e.detail || {};
     if (!detail.id) return;
-    if (detail.item && Object.keys(detail.item).length) items[detail.id] = detail.item;
-    else delete items[detail.id];
     const patch = detail.patch || {};
+    localPatch(detail.id, patch);
     if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) {
       updateCurationInfo();
       renderTagList();
