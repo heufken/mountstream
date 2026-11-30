@@ -96,7 +96,7 @@ provide the separate app-mode profile.
 | "Port 47831 is used by another program" | Change `port` (and `rcPort`) in `config.json`. If it is another Archive, the launcher reuses it. |
 | Chip stays on "Mounting..." then "Mount error" | Run `node server.js --doctor`. Check `rclonePath`, the remote name, `X:` availability, and the rclone lines in the log. The mount timeout is 90 s. |
 | "External mount" | `X:` was already mounted, so Archive leaves it alone. New uploads appear only after that mount is restarted; `Rescan` cannot refresh a mount Archive does not own. |
-| "Scan error" / "Scan stalled" | Press `Stop scan`, check the log for the file/error, then `Rescan`. The scan resumes from its checkpoint. Network loss is retried; a dead mount is stopped by the 180 s watchdog. |
+| "Scan error" / "Scan stalled" | Check the log and press `Rescan` after the source recovers. An incomplete read keeps unverified catalog entries. A dead mount can trigger the 180 s watchdog. |
 | "State not saved" | The `data\` folder is unwritable or full. Free space or fix permissions. Archive retries every 10 s, retries immediately on the next edit, and retries on shutdown; export state before quitting if the error persists. |
 | Ghost `X:` after a crash | Run `Archive.exe --drive-removed X:` once. The next start also kills a stale rclone recorded in `data\rclone.pid`. |
 | "Session expired" | The server restarted and rotated the launch key. Close the window and start `Archive.exe` again. |
@@ -113,7 +113,7 @@ Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,
 
 ```
 node server.js --doctor
-node --test tests/m4.test.js tests/m5.test.js tests/m6.test.js tests/m7.test.js tests/m8.test.js
+node --test tests/m4.test.js tests/m5.test.js tests/m6.test.js tests/m7.test.js tests/m8.test.js tests/scanner.test.js
 ```
 
 Manual end-to-end list: `M8-TESTS.md`.
