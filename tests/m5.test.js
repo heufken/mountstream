@@ -44,14 +44,60 @@ test('complete saved views survive import and reload beside legacy queries', (t)
   store.init(tmp.cfg);
   const savedSearches = [
     { name: 'Old search', q: 'is:fav' },
-    { name: 'Full view', q: 'demo', viewHash: 'q=demo&sort=shuffle&view=grid&seed=41&dup=1&folder=Sub+folder' },
+    { name: 'Full view', viewHash: 'q=demo&sort=shuffle&view=grid&seed=41&dup=1&folder=Sub+folder' },
+    { name: 'Default view', viewHash: '' },
+    { name: 'List view', viewHash: 'view=list' },
   ];
+  store.replace({
+    items: {},
+    savedSearches: [
+      savedSearches[0],
+      { ...savedSearches[1], q: 'stale query' },
+      { ...savedSearches[2], q: 'stale query' },
+      savedSearches[3],
+    ],
+  });
+  assert.deepEqual(store.get().savedSearches, savedSearches);
   store.patch({ savedSearches });
-  store.replace(store.get());
   store.flushSync();
   store.init(tmp.cfg);
   assert.deepEqual(store.get().savedSearches, savedSearches);
   assert.throws(() => store.patch({ savedSearches: [{ ...savedSearches[1], viewHash: 42 }] }), /viewHash/);
+  assert.throws(() => store.patch({ savedSearches: [{ ...savedSearches[1], viewHash: 'x'.repeat(32769) }] }), /viewHash/);
+  assert.throws(() => store.patch({ savedSearches: [{ ...savedSearches[1], q: 42 }] }), /"q"/);
+  assert.throws(() => store.patch({ savedSearches: [{ name: 'Missing view' }] }), /"q"/);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+});
+
+test('100 large saved views fit the API body limit after migration', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const apiBodyLimit = 4 * 1024 * 1024;
+  const q = '界'.repeat(3639) + 'abcde';
+  const viewHash = new URLSearchParams({ q, view: 'grid' }).toString();
+  assert.equal(viewHash.length, 32768);
+  const savedSearches = Array.from({ length: 100 }, (_, i) => ({ name: 'View ' + (i + 1), viewHash }));
+  const legacy = {
+    version: store.VERSION,
+    items: {},
+    savedSearches: savedSearches.map((entry) => ({ ...entry, q })),
+    prefs: {},
+  };
+  const legacyExport = JSON.stringify(legacy);
+  assert.ok(Buffer.byteLength(legacyExport) > apiBodyLimit);
+  fs.writeFileSync(path.join(tmp.dir, 'state.json'), legacyExport);
+
+  store.init(tmp.cfg);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+  const patchBody = JSON.stringify({ savedSearches: store.get().savedSearches });
+  assert.ok(Buffer.byteLength(patchBody) <= apiBodyLimit);
+  store.patch(JSON.parse(patchBody));
+  const exported = JSON.stringify(store.get());
+  assert.ok(Buffer.byteLength(exported) <= apiBodyLimit);
+  store.patch({ savedSearches: [] });
+  store.replace(JSON.parse(exported));
+  store.flushSync();
+  store.init(tmp.cfg);
   assert.deepEqual(store.get().savedSearches, savedSearches);
 });
 

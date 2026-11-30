@@ -702,10 +702,11 @@
       name.type = 'button';
       name.className = 'saved-name';
       name.textContent = entry.name;
-      name.title = entry.q || (entry.viewHash === undefined ? '(all videos)' : 'Restore saved view');
+      const params = entry.viewHash === undefined ? null : new URLSearchParams(entry.viewHash);
+      name.title = params ? params.get('q') || 'Restore saved view' : entry.q || '(all videos)';
       name.addEventListener('click', () => {
-        if (entry.viewHash !== undefined) {
-          restoreView(new URLSearchParams(entry.viewHash), { push: true });
+        if (params) {
+          restoreView(params, { push: true });
         } else {
           q = entry.q;
           qInput.value = q;
@@ -1560,7 +1561,7 @@
       window.alert('This view is too large to save. Remove some filters and try again.');
       return;
     }
-    const entry = { name: clean, q, viewHash };
+    const entry = { name: clean, viewHash };
     const index = savedSearches.findIndex((saved) => saved.name.toLowerCase() === clean.toLowerCase());
     if (index >= 0) savedSearches[index] = entry;
     else if (savedSearches.length < 100) savedSearches.push(entry);
@@ -1586,6 +1587,12 @@
       return;
     }
     if (!window.confirm('Replace the current curation state with this file?')) return;
+    // Drop redundant queries before upload so older exports can fit the request limit.
+    if (Array.isArray(data?.savedSearches)) {
+      for (const entry of data.savedSearches) {
+        if (typeof entry?.q === 'string' && typeof entry.viewHash === 'string') delete entry.q;
+      }
+    }
     try {
       const res = await fetch('/api/state/import', {
         method: 'POST',
