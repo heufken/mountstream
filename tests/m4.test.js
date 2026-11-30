@@ -23,7 +23,7 @@ function video(over) {
     addedAt: 0,
     paths,
     ext,
-    folder,
+    folders: F.derive({ name, paths }, F.compile({})).folders,
     source: 'Other',
     series: '',
     year: '',
@@ -85,6 +85,8 @@ test('ext, folder, series operators', () => {
   assert.equal(matches(a, 'ext:ts'), false);
   assert.equal(matches(b, 'folder:clips2'), true);
   assert.equal(matches(a, 'folder:clips2'), false);
+  assert.equal(matches(d, 'folder:CLIPS5'), true);
+  assert.equal(matches(d, '-folder:clips5'), false);
   assert.equal(matches(a, 'series:0708'), true);
   assert.equal(matches(b, 'series:coastal'), false);
   assert.equal(matches(b, 'series:coastal*'), true);
@@ -153,12 +155,17 @@ test('facet rules derive source, series, folder, ext and year', () => {
 
   const bound = F.derive({
     name: 'Workshop - Coastal Seabird (2)',
-    paths: [{ rel: 'clips2\\x.mp4', ext: 'mp4', mtimeMs: Date.UTC(2025, 4, 2) }],
+    paths: [
+      { rel: 'clips2\\x.mp4', ext: 'mp4', mtimeMs: Date.UTC(2025, 4, 2) },
+      { rel: 'clips2/y.mp4', ext: 'mp4' },
+      { rel: 'nested\\other\\x.mp4', ext: 'mp4' },
+      { rel: 'root.mp4', ext: 'mp4' },
+    ],
   }, rules);
   assert.deepEqual(bound, {
     source: 'Workshop',
     series: 'coastal seabird',
-    folder: 'clips2',
+    folders: ['clips2', 'nested/other', '(root)'],
     ext: 'mp4',
     year: 2025,
   });

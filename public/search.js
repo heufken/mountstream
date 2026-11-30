@@ -128,7 +128,7 @@
       case 'ext':
         return term.values.includes(String(video.ext || '').toLowerCase());
       case 'folder':
-        return String(video.folder || '').toLowerCase().includes(term.value);
+        return video.folders.some((folder) => folder.toLowerCase().includes(term.value));
       case 'series': {
         const series = String(video.series || '').toLowerCase();
         if (term.value.endsWith('*')) return series.startsWith(term.value.slice(0, -1));

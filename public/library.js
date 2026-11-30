@@ -135,12 +135,6 @@
     return i > 0 ? s.slice(i + 1).toLowerCase() : '';
   }
 
-  function folderOf(rel) {
-    const norm = String(rel || '').replace(/\\/g, '/');
-    const i = norm.lastIndexOf('/');
-    return i >= 0 ? norm.slice(0, i) : '(root)';
-  }
-
   function prepare(video) {
     const paths = Array.isArray(video.paths) ? video.paths : [];
     video._name = String(video.name || '').toLowerCase();
@@ -148,7 +142,6 @@
     video._pathSort = paths.length ? String(paths[0].rel || '') : '';
     video._mtime = paths.length ? Number(paths[0].mtimeMs) || 0 : 0;
     video._ext = String(video.ext || (paths[0] && paths[0].ext) || extOf(video.name)).toLowerCase();
-    video._folder = String(video.folder || folderOf(video._pathSort));
     video._source = String(video.source || 'Other');
     video._series = video.series == null ? '' : String(video.series);
     video._year = video.year == null ? '' : String(video.year);
@@ -159,7 +152,6 @@
     switch (key) {
       case 'source': return video._source;
       case 'series': return video._series;
-      case 'folder': return video._folder;
       case 'ext': return video._ext;
       case 'year': return video._year;
       default: return '';
@@ -170,7 +162,9 @@
     for (const group of GROUPS) {
       if (group.key === skipKey) continue;
       const set = selected[group.key];
-      if (set && set.size && !set.has(valueOf(video, group.key))) return false;
+      if (!set.size) continue;
+      if (group.key === 'folder' ? !video.folders.some((folder) => set.has(folder))
+        : !set.has(valueOf(video, group.key))) return false;
     }
     return true;
   }
@@ -249,7 +243,7 @@
     const source = video._source && video._source !== 'Other' ? video._source : '';
     const head = document.createElement('div');
     head.className = 'hi-title';
-    head.textContent = [source, video._folder].filter(Boolean).join(' · ') || 'Metadata';
+    head.textContent = [source, video.folders.join(', ')].filter(Boolean).join(' · ') || 'Metadata';
     const facts = [];
     if (video.vcodec) facts.push(String(video.vcodec).toUpperCase());
     if (video.acodec) facts.push(String(video.acodec).toUpperCase());
@@ -377,7 +371,7 @@
     const sub = document.createElement('div');
     sub.className = 'vrow-sub';
     const bits = [video._source && video._source !== 'Other' ? video._source : '',
-      video._series, video._folder].filter(Boolean);
+      video._series, video.folders.join(', ')].filter(Boolean);
     if (item.tags && item.tags.length) bits.push(item.tags.join(', '));
     sub.textContent = bits.join(' · ');
     nameWrap.append(title, sub);
@@ -897,6 +891,10 @@
       const counts = new Map();
       for (const video of queryMatches) {
         if (!passesFacets(video, group.key)) continue;
+        if (group.key === 'folder') {
+          for (const folder of video.folders) counts.set(folder, (counts.get(folder) || 0) + 1);
+          continue;
+        }
         const value = valueOf(video, group.key);
         if (!value) continue;
         counts.set(value, (counts.get(value) || 0) + 1);
