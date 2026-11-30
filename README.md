@@ -33,7 +33,8 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 ## Everyday use
 
 - Search, facets, sorts, saved searches: PRD F1–F5. Curation: PRD F8–F9.
-- `Grid` / `List`, size slider, blur, hover scrub, duplicates, hidden videos, privacy cover (`` ` ``).
+- `Grid` / `List`, size slider, blur, hover scrub, duplicates, hidden videos. Press `` ` `` in
+  the Archive window to cover it, pause playback, and exit PiP. Press it again to uncover.
 - Player: click a card. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
   Resume, queue, speed, volume, shortcuts, PiP (minimizes to the library while active),
   autoplay-next, Reveal, VLC.

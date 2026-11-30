@@ -32,17 +32,19 @@
     return code === 'Backquote' ? '`' : String(code || '');
   }
 
-  function setCover(on) {
-    if (!coverEl) return;
-    coverEl.hidden = !on;
-    document.body.classList.toggle('privacy-on', on);
+  function toggleCover() {
+    if (coverEl.open) {
+      document.body.classList.remove('privacy-on');
+      coverEl.close();
+      return;
+    }
+    document.body.classList.add('privacy-on');
     document.title = 'Archive';
-    if (on && window.ArchivePlayer && window.ArchivePlayer.pause) window.ArchivePlayer.pause();
+    coverEl.showModal();
+    window.ArchivePlayer?.pauseForPrivacy();
   }
 
-  function toggleCover() {
-    if (coverEl) setCover(coverEl.hidden);
-  }
+  coverEl.addEventListener('cancel', (e) => e.preventDefault());
 
   function fmtDuration(sec) {
     const h = Math.floor(sec / 3600);
@@ -270,11 +272,12 @@
       (key.length === 1 && String(e.key).toLowerCase() === key.toLowerCase());
     if (!hit) return;
     e.preventDefault();
+    e.stopImmediatePropagation();
     toggleCover();
-  });
+  }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && statusPanel.open) {
+    if (e.key === 'Escape' && !coverEl.open && statusPanel.open) {
       statusPanel.open = false;
       statusBtn.focus();
     }

@@ -268,6 +268,10 @@
     video.addEventListener('timeupdate', updateTime);
     video.addEventListener('play', () => {
       if (video.paused) return;
+      if (document.body.classList.contains('privacy-on')) {
+        video.pause();
+        return;
+      }
       playBtn.textContent = '⏸';
       setMediaState('playing');
       startSaveTimer();
@@ -290,6 +294,10 @@
     });
     video.addEventListener('ended', onEnded);
     video.addEventListener('enterpictureinpicture', () => {
+      if (document.body.classList.contains('privacy-on')) {
+        pauseForPrivacy();
+        return;
+      }
       pipBtn.textContent = 'Exit PiP';
       pipBtn.title = 'Exit picture in picture';
       pipBtn.setAttribute('aria-label', 'Exit picture in picture');
@@ -456,7 +464,7 @@
       : '/media/' + current.id + (copyIndex >= 0 ? '?p=' + copyIndex : '');
     video.src = src;
     video.load();
-    if (autoplay) {
+    if (autoplay && !document.body.classList.contains('privacy-on')) {
       video.play().catch(() => { playBtn.textContent = '▶'; setNote('Press play to start.'); });
     }
   }
@@ -486,7 +494,7 @@
 
   function onEnded() {
     savePos(true);
-    if (autoEl.checked && index < queue.length - 1) step(1, true);
+    if (!document.body.classList.contains('privacy-on') && autoEl.checked && index < queue.length - 1) step(1, true);
   }
 
   function step(delta, skipSave) {
@@ -595,7 +603,11 @@
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const safe = (action, fn) => {
-      try { ms.setActionHandler(action, fn); } catch (_) { /* unsupported action */ }
+      try {
+        ms.setActionHandler(action, (detail) => {
+          if (!document.body.classList.contains('privacy-on')) fn(detail);
+        });
+      } catch (_) { /* unsupported action */ }
     };
     safe('play', () => { video.play().catch(() => { /* ignore */ }); });
     safe('pause', () => video.pause());
@@ -731,9 +743,10 @@
     }
   }
 
-  function pause() {
-    if (root && !root.hidden && video && !video.paused) video.pause();
+  function pauseForPrivacy() {
+    if (root && !root.hidden) video.pause();
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   }
 
-  window.ArchivePlayer = { open, close, pause };
+  window.ArchivePlayer = { open, close, pauseForPrivacy };
 })();
