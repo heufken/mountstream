@@ -51,6 +51,7 @@
   let seenMarked = false;
   let positionReady = false;
   let pendingStart = 0;
+  let requestedStart = 0;
   let lastVolume = 1;
   let noteTimer = null;
   let dragging = false;
@@ -296,8 +297,9 @@
     video.addEventListener('canplay', readyToSave);
     video.addEventListener('error', () => {
       if (!current || root.hidden) return;
+      const retryAt = positionReady ? absPos() : requestedStart;
       positionReady = false;
-      showError();
+      showError(retryAt);
     });
     video.addEventListener('ended', onEnded);
     video.addEventListener('enterpictureinpicture', () => {
@@ -457,6 +459,7 @@
 
   function loadAt(start, autoplay, forceRemux) {
     if (!current) return;
+    requestedStart = start;
     positionReady = false;
     remuxForced = !!forceRemux;
     isRemux = remuxForced || extOf(current) !== 'mp4';
@@ -479,7 +482,7 @@
     }
   }
 
-  function showError() {
+  function showError(retryAt) {
     stopSaveTimer();
     const paths = Array.isArray(current.paths) ? current.paths : [];
     const codec = [current.vcodec, current.acodec].filter(Boolean).join(' / ');
@@ -493,7 +496,7 @@
     msgActions.append(vlc);
     if (!isRemux) {
       const retry = button('Try remux', 'Repackage the stream and try again');
-      retry.addEventListener('click', () => loadAt(resumePosition(item.pos, duration), true, true));
+      retry.addEventListener('click', () => loadAt(retryAt, true, true));
       msgActions.append(retry);
     }
     const closeBtn = button('Close', 'Close player');
