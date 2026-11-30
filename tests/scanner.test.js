@@ -14,7 +14,7 @@ const BLOCKED = 'nested\\blocked.mp4';
 const COPIED = 'duplicate fixture';
 const TARGET = 'replacement fixture';
 
-async function fixture(t) {
+async function fixture(t, extra = 0) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-scan-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cfg = {
@@ -33,6 +33,7 @@ async function fixture(t) {
     [BLOCKED]: COPIED, 'copy.mp4': COPIED, 'target.mp4': TARGET,
     'replace.mp4': 'old fixture', 'deleted.mp4': 'deleted fixture',
     'deleted-copy.mp4': COPIED,
+    ...Object.fromEntries(Array.from({ length: extra }, (_, i) => [`warm-${i}.mp4`, `warm fixture ${i}`])),
   })) {
     const file = abs(rel);
     fs.writeFileSync(file, body);
@@ -146,3 +147,81 @@ test('a successful hash retry still allows clean pruning', async (t) => {
   assert.equal(clean.fileIndex[BLOCKED].id, before.fileIndex['target.mp4'].id);
   assert.equal(clean.fileIndex['deleted.mp4'], undefined);
 });
+
+function observeSaves(t, observe) {
+  const save = library.save;
+  t.mock.method(library, 'save', (cfg, index) => {
+    save(cfg, index);
+    observe(cfg, index);
+  });
+}
+
+test('cached rescan only writes phase markers and final state', async (t) => {
+  const { cfg, state } = await fixture(t, 70);
+  assert.equal((await scanner.start()).ok, true);
+  cfg.scanCheckpointMs = 0;
+  cfg.scanThreads = 1;
+
+  let progress;
+  scanner.init(cfg, state, {
+    onProgress(scan) {
+      if (scan.phase === 'enrich' && scan.done === 0) {
+        progress = new Promise((resolve) => setImmediate(() => resolve({ ...state })));
+      }
+    },
+  });
+  const writes = [];
+  observeSaves(t, (_, index) => writes.push([index.scan.phase, index.scan.done]));
+
+  const result = await scanner.start();
+  assert.equal(result.ok, true);
+  assert.equal(result.cached, result.files);
+  assert.equal(result.probed, 0);
+  assert.deepEqual(writes, [['enumerate', 0], ['identify', 0], ['enrich', 0], ['done', result.files]]);
+  const duringEnrich = await progress;
+  assert.equal(duringEnrich.phase, 'enrich');
+  assert.ok(duringEnrich.done > 0 && duringEnrich.done < duringEnrich.total);
+});
+
+for (const rule of ['count', 'time']) {
+  test(`dirty ${rule} checkpoint recovers changed records before final pruning`, async (t) => {
+    const { cfg, abs, before, state } = await fixture(t);
+    cfg.scanCheckpointEvery = rule === 'count' ? 1 : Number.MAX_SAFE_INTEGER;
+    cfg.scanCheckpointMs = rule === 'count' ? Number.MAX_SAFE_INTEGER : 0;
+    const copy = abs('copy.mp4');
+    fs.utimesSync(copy, 1000000000, 1000000000);
+    const mtimeMs = Math.round(fs.statSync(copy).mtimeMs);
+    const copyId = before.fileIndex['copy.mp4'].id;
+
+    let checkpoint;
+    observeSaves(t, (config, index) => {
+      if (!checkpoint && index.scan.phase === 'enrich' && index.scan.done > 0 &&
+        index.videos[copyId].paths.some((p) => p.rel === 'added.mp4')) {
+        checkpoint = library.load(config);
+      }
+    });
+
+    assert.equal((await scanner.start()).ok, true);
+    assert.ok(checkpoint, 'changed video was saved during enrichment');
+    assert.equal(checkpoint.scan.state, 'scanning');
+    assert.equal(checkpoint.scannedAt, before.scannedAt);
+    assert.equal(checkpoint.fileIndex['added.mp4'].id, copyId);
+    assert.equal(checkpoint.fileIndex['copy.mp4'].mtimeMs, mtimeMs);
+    assert.deepEqual(checkpoint.fileIndex['deleted.mp4'], before.fileIndex['deleted.mp4']);
+    assert.deepEqual(checkpoint.videos[copyId].paths.map((p) => p.rel),
+      ['added.mp4', 'copy.mp4', BLOCKED, 'deleted-copy.mp4']);
+    assert.equal(checkpoint.videos[copyId].paths[1].mtimeMs, mtimeMs);
+
+    library.save(cfg, checkpoint);
+    scanner.init(cfg, state);
+    assert.match(state.detail, /^Incomplete scan found/);
+    const resumed = await scanner.start();
+    assert.equal(resumed.ok, true);
+    assert.equal(resumed.hashed, 0);
+    assert.equal(resumed.probed, 0);
+    const clean = library.load(cfg);
+    assert.equal(clean.scan.state, 'done');
+    assert.equal(clean.fileIndex['deleted.mp4'], undefined);
+    assert.equal(clean.fileIndex['deleted-copy.mp4'], undefined);
+  });
+}
