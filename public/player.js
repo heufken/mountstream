@@ -49,7 +49,7 @@
   let isRemux = false;
   let remuxForced = false;
   let seenMarked = false;
-  let loading = false;
+  let positionReady = false;
   let pendingStart = 0;
   let lastVolume = 1;
   let noteTimer = null;
@@ -254,7 +254,6 @@
     });
 
     video.addEventListener('loadedmetadata', () => {
-      loading = false;
       if (!isRemux && pendingStart > 0) {
         try { video.currentTime = pendingStart; } catch (_) { /* ignore */ }
       }
@@ -281,15 +280,19 @@
       playBtn.textContent = '▶';
       setMediaState('paused');
       stopSaveTimer();
-      if (!loading) savePos();
+      savePos();
     });
     video.addEventListener('waiting', () => { setNote('Buffering…'); });
     video.addEventListener('playing', () => { setNote(''); });
-    video.addEventListener('loadeddata', () => { loading = false; setNote(''); });
-    video.addEventListener('canplay', () => { loading = false; setNote(''); });
+    const readyToSave = () => {
+      if (video.readyState >= video.HAVE_CURRENT_DATA) positionReady = true;
+      setNote('');
+    };
+    video.addEventListener('loadeddata', readyToSave);
+    video.addEventListener('canplay', readyToSave);
     video.addEventListener('error', () => {
       if (!current || root.hidden) return;
-      loading = false;
+      positionReady = false;
       showError();
     });
     video.addEventListener('ended', onEnded);
@@ -393,7 +396,7 @@
   }
 
   function savePos(forceZero) {
-    if (!current) return;
+    if (!current || (!forceZero && (!positionReady || video.ended))) return;
     const pos = forceZero ? 0 : Math.max(0, absPos());
     patchItem({ pos: Math.round(pos * 1000) / 1000 });
   }
@@ -447,7 +450,7 @@
 
   function loadAt(start, autoplay, forceRemux) {
     if (!current) return;
-    loading = true;
+    positionReady = false;
     remuxForced = !!forceRemux;
     isRemux = remuxForced || extOf(current) !== 'mp4';
     baseOffset = isRemux ? Math.max(0, Math.floor(start)) : 0;
@@ -483,7 +486,7 @@
     msgActions.append(vlc);
     if (!isRemux) {
       const retry = button('Try remux', 'Repackage the stream and try again');
-      retry.addEventListener('click', () => loadAt(absPos(), true, true));
+      retry.addEventListener('click', () => loadAt(resumePos(), true, true));
       msgActions.append(retry);
     }
     const closeBtn = button('Close', 'Close player');
@@ -725,7 +728,7 @@
     if (document.pictureInPictureElement) {
       document.exitPictureInPicture().catch(() => { /* ignore */ });
     }
-    loading = true; // the pause below must not overwrite the saved position
+    positionReady = false;
     video.pause();
     video.removeAttribute('src');
     video.load();
