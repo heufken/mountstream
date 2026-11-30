@@ -14,6 +14,7 @@
   let diagnosing = false;
   let lastSeq = 0;
   let privacy = { coverKey: 'Backquote', blurThumbsByDefault: false };
+  let quitErrorPending = false;
 
   function setChip(kind, text) {
     chip.className = 'chip chip-' + kind;
@@ -36,6 +37,7 @@
     if (coverEl.open) {
       document.body.classList.remove('privacy-on');
       coverEl.close();
+      if (quitErrorPending) showQuitError();
       return;
     }
     document.body.classList.add('privacy-on');
@@ -289,6 +291,11 @@
   const discardQuit = $('btnDiscardQuit');
   const exportQuit = $('btnExportQuit');
 
+  function showQuitError() {
+    quitErrorPending = coverEl.open;
+    if (!quitErrorPending && !stopped && !quitDialog.open) quitDialog.showModal();
+  }
+
   async function requestQuit(discard = false) {
     quitBtn.disabled = retryQuit.disabled = discardQuit.disabled = true;
     try {
@@ -310,7 +317,7 @@
     } finally {
       quitBtn.disabled = retryQuit.disabled = discardQuit.disabled = false;
     }
-    if (!quitDialog.open && !stopped) quitDialog.showModal();
+    showQuitError();
   }
 
   quitBtn.addEventListener('click', () => {
