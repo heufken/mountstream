@@ -81,17 +81,24 @@
   </div>
 
   <div id="bulkBar" class="bulkbar" hidden>
-    <strong id="bulkCount">0 selected</strong>
-    <button class="btn btn-small" type="button" data-bulk="fav">★ Fav</button>
-    <button class="btn btn-small" type="button" data-bulk="unfav">Unfav</button>
-    <button class="btn btn-small" type="button" data-bulk="seen">✓ Seen</button>
-    <button class="btn btn-small" type="button" data-bulk="unseen">Unseen</button>
-    <button class="btn btn-small" type="button" data-bulk="hide">Hide</button>
-    <button class="btn btn-small" type="button" data-bulk="unhide">Unhide</button>
-    <input id="bulkTags" class="tag-input" list="tagList" placeholder="tag" aria-label="Tag for selected videos">
-    <button class="btn btn-small" type="button" data-bulk="tagAdd">Add tag</button>
-    <button class="btn btn-small" type="button" data-bulk="tagRemove">Remove tag</button>
-    <button id="btnClearSel" class="btn btn-small" type="button">Clear</button>
+    <div id="bulkControls" class="bulk-actions" role="group" aria-label="Bulk actions" hidden>
+      <strong id="bulkCount">0 selected</strong>
+      <button class="btn btn-small" type="button" data-bulk="fav">★ Fav</button>
+      <button class="btn btn-small" type="button" data-bulk="unfav">Unfav</button>
+      <button class="btn btn-small" type="button" data-bulk="seen">✓ Seen</button>
+      <button class="btn btn-small" type="button" data-bulk="unseen">Unseen</button>
+      <button class="btn btn-small" type="button" data-bulk="hide">Hide</button>
+      <button class="btn btn-small" type="button" data-bulk="unhide">Unhide</button>
+      <input id="bulkTags" class="tag-input" list="tagList" placeholder="tag" aria-label="Tag for selected videos">
+      <button class="btn btn-small" type="button" data-bulk="tagAdd">Add tag</button>
+      <button class="btn btn-small" type="button" data-bulk="tagRemove">Remove tag</button>
+      <button id="btnClearSel" class="btn btn-small" type="button">Clear</button>
+    </div>
+    <div id="bulkNotice" class="bulk-actions" hidden>
+      <span id="bulkMessage" role="status"></span>
+      <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
+      <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
+    </div>
   </div>
   <datalist id="tagList"></datalist>
 

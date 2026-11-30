@@ -197,6 +197,7 @@ body.blur-thumbs .vrow:hover .vrow-thumb img { filter: none; transform: none; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100vw - 32px);
   padding: 8px 12px; background: var(--panel); border: 1px solid var(--acc); border-radius: var(--radius);
   box-shadow: var(--shadow); }
+.bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bulkbar strong { font-size: 12px; margin-right: 4px; }
 .tag-input { font: inherit; font-size: 12px; padding: 3px 8px; min-width: 120px; border-radius: 6px;
   background: var(--bg); color: var(--fg); border: 1px solid var(--line); }

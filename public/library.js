@@ -14,6 +14,12 @@
   const pathBtn = $('btnPath');
   const sentinel = $('sentinel');
   const bulkBar = $('bulkBar');
+  const bulkControls = $('bulkControls');
+  const bulkNotice = $('bulkNotice');
+  const bulkMessage = $('bulkMessage');
+  const bulkUndoBtn = $('btnUndoHide');
+  const bulkDismissBtn = $('btnDismissBulk');
+  const bulkHideBtn = bulkBar.querySelector('[data-bulk="hide"]');
   const bulkCount = $('bulkCount');
   const bulkTags = $('bulkTags');
   const savedList = $('savedList');
@@ -53,6 +59,8 @@
 
   const items = Object.create(null);
   const selectedIds = new Set();
+  let undoHiddenIds = [];
+  let bulkHideBusy = false;
   let savedSearches = [];
   let tagTarget = null;
   let videos = [];
@@ -627,9 +635,9 @@
     if (tagsChanged) renderTagList();
   }
 
-  async function savePatches(patches) {
-    if (!Object.keys(patches).length) return;
-    applyCurationPatches(patches);
+  async function savePatches(patches, optimistic = true) {
+    if (!Object.keys(patches).length) return false;
+    if (optimistic) applyCurationPatches(patches);
     try {
       const res = await fetch('/api/state', {
         method: 'PATCH',
@@ -637,10 +645,20 @@
         body: JSON.stringify({ items: patches }),
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!optimistic) applyCurationPatches(patches);
+      if (undoHiddenIds.length) {
+        const remaining = undoHiddenIds.filter((id) => !('hidden' in (patches[id] || {})));
+        if (remaining.length !== undoHiddenIds.length) {
+          undoHiddenIds = remaining;
+          if (!bulkHideBusy) showBulkNotice();
+        }
+      }
+      return true;
     } catch (_) {
       await loadState();
       apply({ write: false });
       curationInfo.textContent = 'Could not save curation state; reloaded from disk.';
+      return false;
     }
   }
 
@@ -836,7 +854,8 @@
 
   function updateBulkBar() {
     const n = selectedIds.size;
-    bulkBar.hidden = n === 0;
+    bulkControls.hidden = n === 0;
+    bulkBar.hidden = bulkControls.hidden && bulkNotice.hidden;
     bulkCount.textContent = n + ' selected';
   }
 
@@ -845,6 +864,32 @@
     for (const cb of grid.querySelectorAll('.vsel')) cb.checked = false;
     for (const el of grid.querySelectorAll('.vcard.selected, .vrow.selected')) el.classList.remove('selected');
     updateBulkBar();
+  }
+
+  function showBulkNotice(message = '') {
+    const count = undoHiddenIds.length;
+    bulkMessage.textContent = message || (count ? count + (count === 1 ? ' video hidden.' : ' videos hidden.') : '');
+    bulkNotice.hidden = !bulkMessage.textContent;
+    bulkUndoBtn.hidden = !count;
+    bulkHideBtn.disabled = bulkUndoBtn.disabled = bulkDismissBtn.disabled = bulkHideBusy;
+    updateBulkBar();
+  }
+
+  async function changeBulkHidden(ids, hidden, trigger) {
+    if (bulkHideBusy || !ids.length) return;
+    const restoreFocus = document.activeElement === trigger;
+    bulkHideBusy = true;
+    showBulkNotice(hidden ? 'Hiding selected videos…' : 'Restoring hidden videos…');
+    if (hidden) clearSelection();
+    const saved = await savePatches(Object.fromEntries(ids.map((id) => [id, { hidden }])), false);
+    if (saved) undoHiddenIds = hidden ? ids : [];
+    bulkHideBusy = false;
+    showBulkNotice(saved
+      ? (hidden ? '' : 'Restored ' + ids.length + (ids.length === 1 ? ' video.' : ' videos.'))
+      : (hidden ? 'Could not hide the selected videos.' : 'Could not undo bulk Hide.'));
+    if (restoreFocus && (document.activeElement === document.body || document.activeElement === trigger)) {
+      (bulkUndoBtn.hidden ? bulkDismissBtn : bulkUndoBtn).focus();
+    }
   }
 
   function appendChunk() {
@@ -1421,6 +1466,12 @@
     const ids = Array.from(selectedIds);
     if (!ids.length) return;
     const kind = btn.dataset.bulk;
+    if (kind === 'hide') {
+      const newlyHidden = ids.filter((id) => !items[id]?.hidden);
+      if (newlyHidden.length) changeBulkHidden(newlyHidden, true, btn);
+      else clearSelection();
+      return;
+    }
 
     if (kind === 'tagAdd' || kind === 'tagRemove') {
       const tag = bulkTags.value.trim();
@@ -1442,15 +1493,22 @@
     const values = {
       fav: { fav: true }, unfav: { fav: false },
       seen: { seen: true }, unseen: { seen: false },
-      hide: { hidden: true }, unhide: { hidden: false },
+      unhide: { hidden: false },
     }[kind];
     if (!values) return;
     for (const id of ids) patches[id] = values;
     savePatches(patches);
-    if (kind === 'hide' || kind === 'unhide') clearSelection();
+    if (kind === 'unhide') clearSelection();
   });
 
   document.getElementById('btnClearSel').addEventListener('click', clearSelection);
+  bulkUndoBtn.addEventListener('click', () => changeBulkHidden(undoHiddenIds, false, bulkUndoBtn));
+  bulkDismissBtn.addEventListener('click', () => {
+    const restoreFocus = document.activeElement === bulkDismissBtn;
+    undoHiddenIds = [];
+    showBulkNotice();
+    if (restoreFocus) qInput.focus({ preventScroll: true });
+  });
 
   document.getElementById('tagForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1519,6 +1577,8 @@
         const failure = await res.json().catch(() => null);
         throw new Error(failure && failure.error ? failure.error : 'HTTP ' + res.status);
       }
+      undoHiddenIds = [];
+      showBulkNotice();
       await loadState();
       apply({ write: false });
     } catch (e) {
