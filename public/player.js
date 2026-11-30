@@ -426,6 +426,10 @@
     duration = Number(current.durationSec) || 0;
     titleEl.textContent = current.name || '(untitled)';
     queueEl.textContent = (index + 1) + ' / ' + queue.length;
+    const focused = document.activeElement;
+    if ((focused === prevBtn && index <= 0) || (focused === nextBtn && index >= queue.length - 1)) {
+      root.focus();
+    }
     prevBtn.disabled = index <= 0;
     nextBtn.disabled = index >= queue.length - 1;
     renderDetails();
@@ -449,6 +453,7 @@
     pendingStart = isRemux ? 0 : Math.max(0, start);
     if (isRemux && !duration) duration = Number(current.durationSec) || 0;
 
+    if (msg.contains(document.activeElement)) root.focus();
     msg.hidden = true;
     setNote('Opening…');
     video.pause();
@@ -472,6 +477,7 @@
     msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
       (paths.length > 1 ? ' Try another copy in VLC.' : '') +
       ' If the file moved or changed, close the player and run Rescan.';
+    if (msgActions.contains(document.activeElement)) root.focus();
     msgActions.textContent = '';
     const vlc = button('Open in VLC', 'Open this file in VLC');
     vlc.addEventListener('click', () => post('/api/vlc/' + current.id));
@@ -630,14 +636,18 @@
   }
 
   function onKey(e) {
-    if (!root || !root.contains(e.target) || e.defaultPrevented) return;
+    if (!root || root.getAttribute('aria-modal') !== 'true' || e.defaultPrevented) return;
     if (document.body.classList.contains('privacy-on')) return;
+    if (!root.contains(e.target)) {
+      if (e.target !== document.body || document.querySelector('dialog:modal')) return;
+      root.focus();
+    }
     if (e.key === 'Tab') {
       const controls = Array.from(root.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'))
         .filter((el) => el.getClientRects().length);
       const first = controls[0];
       const last = controls[controls.length - 1];
-      if (first && (e.shiftKey ? e.target === first || e.target === root : e.target === last)) {
+      if (first && (e.shiftKey ? e.target === first || document.activeElement === root : e.target === last)) {
         e.preventDefault();
         (e.shiftKey ? last : first).focus();
       }
