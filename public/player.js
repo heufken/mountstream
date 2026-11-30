@@ -365,8 +365,8 @@
     return isRemux ? baseOffset + t : t;
   }
 
-  function resumePos() {
-    const pos = Number(item && item.pos) || 0;
+  function resumePosition(position, duration) {
+    const pos = Number(position) || 0;
     if (pos < 5) return 0;
     if (duration && pos > duration - 5) return 0;
     return pos;
@@ -450,7 +450,7 @@
         navigator.mediaSession.metadata = new MediaMetadata({ title: current.name || 'Archive', artist: 'Archive' });
       } catch (_) { /* ignore */ }
     }
-    const resume = resumePos();
+    const resume = resumePosition(item.pos, duration);
     patchItem({ lastPlayed: Date.now(), plays: (Number(item.plays) || 0) + 1 });
     loadAt(resume, true, false);
   }
@@ -493,7 +493,7 @@
     msgActions.append(vlc);
     if (!isRemux) {
       const retry = button('Try remux', 'Repackage the stream and try again');
-      retry.addEventListener('click', () => loadAt(resumePos(), true, true));
+      retry.addEventListener('click', () => loadAt(resumePosition(item.pos, duration), true, true));
       msgActions.append(retry);
     }
     const closeBtn = button('Close', 'Close player');
@@ -783,5 +783,5 @@
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   }
 
-  window.ArchivePlayer = { open, close, pauseForPrivacy };
+  window.ArchivePlayer = { open, close, pauseForPrivacy, resumePosition };
 })();

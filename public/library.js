@@ -34,6 +34,7 @@
   const dupCount = $('dupCount');
   const hiddenBtn = $('btnHidden');
   const hiddenCount = $('hiddenCount');
+  const continueBtn = $('btnContinue');
   const copiesDialog = $('copiesDialog');
   const copiesTitle = $('copiesTitle');
   const copiesList = $('copiesList');
@@ -46,7 +47,7 @@
     { key: 'ext', label: 'Extension', open: true, limit: 20 },
     { key: 'year', label: 'Year', open: true, limit: 20 },
   ];
-  const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
+  const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'continue', 'shuffle']);
   const CHUNK = 120;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -191,6 +192,7 @@
         list.sort((a, b) => (a.durationSec || 0) - (b.durationSec || 0) || byPath(a, b));
         break;
       case 'recent':
+      case 'continue':
         list.sort((a, b) => {
           const sa = items[a.id] || {};
           const sb = items[b.id] || {};
@@ -592,8 +594,12 @@
     updateBulkBar();
   }
 
+  function canResume(video) {
+    return window.ArchivePlayer.resumePosition(items[video.id]?.pos, video.durationSec) > 0;
+  }
+
   function affectsResults(patch) {
-    if ('hidden' in patch || (sort === 'recent' && 'lastPlayed' in patch)) return true;
+    if ('hidden' in patch || ((sort === 'recent' || sort === 'continue') && 'lastPlayed' in patch)) return true;
     return parsed.terms.some((term) => {
       if (term.field === 'tag') return 'tags' in patch;
       if (term.field !== 'is') return false;
@@ -607,8 +613,11 @@
     let rebuild = false;
     let tagsChanged = false;
     for (const [id, patch] of Object.entries(patches)) {
+      const video = sort === 'continue' && 'pos' in patch ? videoById(id) : null;
+      const couldResume = video && canResume(video);
       localPatch(id, patch);
       rebuild ||= affectsResults(patch);
+      if (video && couldResume !== canResume(video)) rebuild = true;
       if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
       tagsChanged ||= 'tags' in patch;
     }
@@ -1130,8 +1139,12 @@
     const options = opts || {};
     const started = performance.now();
     parsed = S.parse(q);
+    const continuing = sort === 'continue';
+    continueBtn.classList.toggle('active', continuing);
+    continueBtn.setAttribute('aria-pressed', String(continuing));
     const search = { pathMode, items, showHidden: hiddenOnly };
     queryMatches = videos.filter((video) =>
+      (!continuing || canResume(video)) &&
       (!hiddenOnly || items[video.id]?.hidden) &&
       (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
       S.matches(video, parsed, search));
@@ -1296,6 +1309,12 @@
     apply({ push: true });
   });
 
+  continueBtn.addEventListener('click', () => {
+    sort = sort === 'continue' ? 'recent' : 'continue';
+    syncControls();
+    apply({ push: true });
+  });
+
   window.addEventListener('archive:status', (e) => {
     const s = e.detail || {};
     if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);
@@ -1316,6 +1335,10 @@
     hiddenOnly = false;
     syncDupButton();
     syncHiddenButton();
+    if (sort === 'continue') {
+      sort = 'recent';
+      sortEl.value = sort;
+    }
     clearTimeout(debounce);
     apply({ push: true });
   });

@@ -29,6 +29,7 @@
       <option value="longest">Longest</option>
       <option value="shortest">Shortest</option>
       <option value="recent">Recently played</option>
+      <option value="continue">Continue watching</option>
       <option value="shuffle">Shuffle</option>
     </select>
     <button id="btnShuffle" class="btn" type="button" title="Re-roll shuffle">Shuffle</button>
@@ -70,6 +71,8 @@
           title="Show videos with more than one path">Duplicates <span id="dupCount">0</span></button>
         <button id="btnHidden" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
           title="Show hidden videos so they can be unhidden">Hidden <span id="hiddenCount">0</span></button>
+        <button id="btnContinue" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
+          title="Show videos with a saved resume position, most recent first">Continue watching</button>
         <span id="previewState" class="muted small"></span>
       </div>
       <div id="grid" class="grid"></div>

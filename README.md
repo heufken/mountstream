@@ -38,6 +38,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 - Player: click a card. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
   Resume, queue, speed, volume, shortcuts, PiP (minimizes to the library while active),
   autoplay-next, Reveal, VLC.
+- **Continue watching** shows videos with resume points, most recent first.
 - `Status` shows mount, scan, previews, state-save health, and the live log.
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
