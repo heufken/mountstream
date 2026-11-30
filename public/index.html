@@ -10,99 +10,122 @@
 <body>
 <div id="archiveSurface">
   <header class="bar">
-    <h1>Archive</h1>
-    <span id="chip" class="chip chip-wait">Connecting...</span>
-    <form id="searchForm" class="search" role="search">
-      <input id="q" class="search-input" type="search" autocomplete="off" spellcheck="false"
-        placeholder='Search: words, "phrase", -exclude, ext:mp4, size:>1gb'>
-      <button id="btnPath" class="btn btn-toggle" type="button" aria-pressed="false"
-        title="Search full paths instead of names">Path</button>
-      <button id="btnSaveSearch" class="btn" type="button"
-        title="Save the current filtered view">Save view</button>
-    </form>
-    <select id="sort" class="select" title="Sort">
-      <option value="path">Path (natural)</option>
-      <option value="newest">Newest</option>
-      <option value="oldest">Oldest</option>
-      <option value="largest">Largest</option>
-      <option value="smallest">Smallest</option>
-      <option value="longest">Longest</option>
-      <option value="shortest">Shortest</option>
-      <option value="recent">Recently played</option>
-      <option value="continue">Continue watching</option>
-      <option value="shuffle">Shuffle</option>
-    </select>
-    <button id="btnShuffle" class="btn" type="button" title="Re-roll shuffle">Shuffle</button>
-    <span class="spacer"></span>
-    <button id="btnStatus" class="btn" type="button" aria-controls="statusPanel" aria-expanded="false">Status</button>
-    <button id="btnRescan" class="btn" type="button">Rescan</button>
-    <button id="btnStopScan" class="btn btn-danger" type="button" hidden>Stop scan</button>
-    <button id="btnQuit" class="btn btn-danger" type="button">Quit</button>
+    <div class="bar-inner shell">
+      <div class="brand"><svg class="icon" aria-hidden="true"><use href="/icons.svg#archive"/></svg>Archive</div>
+      <form id="searchForm" class="search" role="search">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#search"/></svg>
+        <input id="q" class="search-input" type="search" autocomplete="off" spellcheck="false"
+          aria-label="Search videos" placeholder="Search videos" title='Words, "phrase", -exclude, ext:mp4, size:>1gb, tag:name'>
+        <button id="btnPath" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
+          title="Search full paths instead of names">Path</button>
+        <kbd aria-hidden="true">/</kbd>
+      </form>
+      <div class="utilities">
+        <span id="chip" class="chip chip-wait" role="status">Connecting...</span>
+        <button id="chkBlur" class="btn btn-toggle" type="button" aria-pressed="false"
+          aria-label="Privacy: blur thumbnails" title="Blur thumbnails. Press ` to cover Archive."><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"/></svg><span>Privacy</span></button>
+        <button id="btnStatus" class="btn" type="button" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg>Status</button>
+        <button id="btnRescan" class="btn icon-btn" type="button" aria-label="Rescan" title="Rescan library"><svg class="icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg></button>
+        <div id="scanNotice" class="scan-notice" hidden>
+          <span class="scan-dot" aria-hidden="true"></span><span id="scanLabel" role="status">Scanning…</span>
+          <button id="btnStopScan" class="btn btn-small" type="button" aria-label="Stop scan">Stop</button>
+        </div>
+        <button id="btnQuit" class="btn btn-danger icon-btn" type="button" aria-label="Quit Archive" title="Quit Archive"><svg class="icon" aria-hidden="true"><use href="/icons.svg#quit"/></svg></button>
+      </div>
+    </div>
   </header>
 
-  <div class="layout">
-    <aside id="facets" class="facets" aria-label="Filters">
-      <div class="facets-head">
-        <h2>Filters</h2>
-        <button id="btnClearFilters" class="btn btn-small" type="button">Clear</button>
+  <main class="library shell">
+    <h1>Library</h1>
+    <div class="library-bar">
+      <div class="collections" role="group" aria-label="Collections">
+        <button id="btnAll" class="btn" type="button" aria-pressed="true">All videos</button>
+        <button id="btnContinue" class="btn" type="button" aria-pressed="false">Continue watching</button>
+        <button id="btnShelves" class="btn menu-trigger" type="button" popovertarget="shelves"><span id="shelfLabel">Shelves</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+        <div id="shelves" class="pop-menu" popover aria-label="Shelves">
+          <button id="btnFavorites" class="option" type="button" aria-pressed="false">Favorites</button>
+          <details class="shelf-tags"><summary>Tags</summary><div id="shelfTags"></div></details>
+          <button id="btnHidden" class="option" type="button" aria-pressed="false">Hidden <span id="hiddenCount">0</span></button>
+          <button id="btnDuplicates" class="option" type="button" aria-pressed="false">Duplicates <span id="dupCount">0</span></button>
+        </div>
       </div>
-      <details id="savedBox" class="facet saved-box" open>
-        <summary>Saved searches</summary>
-        <div id="savedList" class="facet-body"></div>
-      </details>
-      <div id="facetList"></div>
-    </aside>
-
-    <main class="library">
-      <div class="libinfo">
-        <span id="resultInfo">Loading library...</span>
-        <span id="libState" class="muted"></span>
-      </div>
-      <div class="viewbar">
-        <div class="seg" role="group" aria-label="View mode">
-          <button id="btnViewGrid" class="btn active" type="button" aria-pressed="true">Grid</button>
+      <div class="library-tools">
+        <select id="folder" class="select" aria-label="Folder"><option value="">All folders</option></select>
+        <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters</button>
+        <select id="sort" class="select" aria-label="Sort videos">
+          <option value="path">File order</option>
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="largest">Largest</option>
+          <option value="smallest">Smallest</option>
+          <option value="longest">Longest</option>
+          <option value="shortest">Shortest</option>
+          <option value="recent">Recently played</option>
+          <option value="shuffle">Shuffle</option>
+        </select>
+        <button id="btnShuffle" class="btn icon-btn" type="button" aria-label="Shuffle videos" title="Re-roll shuffle"><svg class="icon" aria-hidden="true"><use href="/icons.svg#shuffle"/></svg></button>
+        <div class="seg" role="group" aria-label="Library layout">
+          <button id="btnViewGrid" class="btn" type="button" aria-pressed="true">Grid</button>
           <button id="btnViewList" class="btn" type="button" aria-pressed="false">List</button>
         </div>
-        <label class="ctl">Size <input id="density" type="range" min="0" max="100" step="1" value="40"
-          aria-label="Card size"></label>
-        <label class="ctl"><input id="chkBlur" type="checkbox"> Blur</label>
-        <label class="ctl"><input id="chkScrub" type="checkbox"> Hover scrub</label>
-        <button id="btnDuplicates" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
-          title="Show videos with more than one path">Duplicates <span id="dupCount">0</span></button>
-        <button id="btnHidden" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
-          title="Show hidden videos so they can be unhidden">Hidden <span id="hiddenCount">0</span></button>
-        <button id="btnContinue" class="btn btn-small btn-toggle" type="button" aria-pressed="false"
-          title="Show videos with a saved resume position, most recent first">Continue watching</button>
-        <span id="previewState" class="muted small"></span>
+        <select id="density" class="select" aria-label="Thumbnail size">
+          <option value="20">Large</option>
+          <option value="40" selected>Balanced</option>
+          <option value="65">Compact</option>
+        </select>
       </div>
-      <div id="grid" class="grid"></div>
-      <div id="sentinel" class="sentinel" hidden></div>
-    </main>
-  </div>
-
-  <div id="bulkBar" class="bulkbar" hidden>
-    <div id="bulkControls" class="bulk-actions" role="group" aria-label="Bulk actions" hidden>
-      <strong id="bulkCount">0 selected</strong>
-      <button class="btn btn-small" type="button" data-bulk="fav">★ Fav</button>
-      <button class="btn btn-small" type="button" data-bulk="unfav">Unfav</button>
-      <button class="btn btn-small" type="button" data-bulk="seen">✓ Seen</button>
-      <button class="btn btn-small" type="button" data-bulk="unseen">Unseen</button>
-      <button class="btn btn-small" type="button" data-bulk="hide">Hide</button>
-      <button class="btn btn-small" type="button" data-bulk="unhide">Unhide</button>
-      <input id="bulkTags" class="tag-input" list="tagList" placeholder="tag" aria-label="Tag for selected videos">
-      <button class="btn btn-small" type="button" data-bulk="tagAdd">Add tag</button>
-      <button class="btn btn-small" type="button" data-bulk="tagRemove">Remove tag</button>
-      <button id="btnClearSel" class="btn btn-small" type="button">Clear</button>
     </div>
-    <div id="bulkNotice" class="bulk-actions" hidden>
-      <span id="bulkMessage" role="status"></span>
-      <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
-      <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
+    <div class="libinfo">
+      <span id="resultInfo" role="status">Loading library...</span>
+      <div id="activeFilters" class="active-filters" aria-label="Active filters"></div>
+      <div id="bulkBar" class="bulkbar" hidden>
+        <div id="bulkControls" class="bulk-actions" role="group" aria-label="Selection" hidden>
+          <strong id="bulkCount" role="status">0 selected</strong>
+          <button id="btnBulkActions" class="btn btn-small menu-trigger" type="button" popovertarget="bulkMenu">Actions<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+          <button id="btnClearSel" class="btn btn-small" type="button">Clear selection</button>
+          <div id="bulkMenu" class="pop-menu bulk-menu" popover aria-label="Bulk actions">
+            <button class="option" type="button" data-bulk="fav">Favorite</button>
+            <button class="option" type="button" data-bulk="unfav">Remove favorite</button>
+            <button class="option" type="button" data-bulk="seen">Mark seen</button>
+            <button class="option" type="button" data-bulk="unseen">Mark unseen</button>
+            <button class="option" type="button" data-bulk="hide">Hide</button>
+            <button class="option" type="button" data-bulk="unhide">Unhide</button>
+            <label class="bulk-tag">Tag selected videos<input id="bulkTags" class="tag-input" list="tagList" placeholder="Tag"></label>
+            <button class="option" type="button" data-bulk="tagAdd">Add tag</button>
+            <button class="option" type="button" data-bulk="tagRemove">Remove tag</button>
+          </div>
+        </div>
+        <div id="bulkNotice" class="bulk-actions" hidden>
+          <span id="bulkMessage" role="status"></span>
+          <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
+          <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
+        </div>
+      </div>
     </div>
-  </div>
+    <div class="layout">
+      <aside id="facets" class="facets" aria-label="Filters" hidden>
+        <div class="facets-head">
+          <h2>Filters</h2>
+          <button id="btnClearFilters" class="btn btn-small" type="button">Clear filters</button>
+        </div>
+        <details class="facet saved-box">
+          <summary>Saved views</summary>
+          <div class="facet-body">
+            <div id="savedList"></div>
+            <button id="btnSaveSearch" class="btn btn-small" type="button" title="Save the current filtered view">Save view</button>
+          </div>
+        </details>
+        <div id="facetList"></div>
+      </aside>
+      <div class="library-results">
+        <div id="grid" class="grid"></div>
+        <div id="sentinel" class="sentinel" hidden></div>
+      </div>
+    </div>
+  </main>
   <datalist id="tagList"></datalist>
 
-  <dialog id="tagDialog" class="tagdialog">
+  <dialog id="tagDialog" class="tagdialog" aria-labelledby="tagTitle">
     <h2 id="tagTitle">Tags</h2>
     <div id="tagCurrent" class="taglist"></div>
     <form id="tagForm" class="tagform">
@@ -112,7 +135,7 @@
     </form>
   </dialog>
 
-  <dialog id="copiesDialog" class="tagdialog copiesdialog">
+  <dialog id="copiesDialog" class="tagdialog copiesdialog" aria-labelledby="copiesTitle">
     <h2 id="copiesTitle">Copies</h2>
     <div id="copiesList" class="copies-list"></div>
     <p id="copiesNote" class="copies-note"></p>
@@ -130,8 +153,16 @@
     </form>
   </dialog>
 
-  <details id="statusPanel" class="status-panel">
-    <summary>Status &amp; log</summary>
+  <dialog id="statusPanel" class="status-panel" aria-labelledby="statusTitle">
+    <div class="status-head">
+      <h2 id="statusTitle">Status &amp; log</h2>
+      <form method="dialog"><button class="btn" autofocus>Done</button></form>
+    </div>
+    <p class="status-options">
+      <span id="libState" class="muted"></span>
+      <label class="ctl"><input id="chkScrub" type="checkbox"> Hover scrub</label>
+      <span id="previewState" class="muted small"></span>
+    </p>
     <div class="wrap">
       <section class="card"><h2>Server</h2><dl id="kv-server" class="kv"></dl></section>
       <section class="card"><h2>Window</h2><dl id="kv-window" class="kv"></dl></section>
@@ -151,7 +182,7 @@
         <pre id="log" class="log"></pre>
       </section>
     </div>
-  </details>
+  </dialog>
 </div>
 
   <div id="overlay" class="overlay" hidden>

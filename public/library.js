@@ -7,6 +7,10 @@
 
   const grid = $('grid');
   const facetList = $('facetList');
+  const facets = $('facets');
+  const filtersBtn = $('btnFilters');
+  const activeFilters = $('activeFilters');
+  const folderEl = $('folder');
   const resultInfo = $('resultInfo');
   const libState = $('libState');
   const qInput = $('q');
@@ -15,6 +19,7 @@
   const sentinel = $('sentinel');
   const bulkBar = $('bulkBar');
   const bulkControls = $('bulkControls');
+  const bulkMenu = $('bulkMenu');
   const bulkNotice = $('bulkNotice');
   const bulkMessage = $('bulkMessage');
   const bulkUndoBtn = $('btnUndoHide');
@@ -42,6 +47,12 @@
   const hiddenBtn = $('btnHidden');
   const hiddenCount = $('hiddenCount');
   const continueBtn = $('btnContinue');
+  const allBtn = $('btnAll');
+  const favoritesBtn = $('btnFavorites');
+  const shelvesBtn = $('btnShelves');
+  const shelves = $('shelves');
+  const shelfLabel = $('shelfLabel');
+  const shelfTags = $('shelfTags');
   const copiesDialog = $('copiesDialog');
   const copiesTitle = $('copiesTitle');
   const copiesList = $('copiesList');
@@ -51,10 +62,12 @@
     { key: 'source', label: 'Source', open: true, limit: 30 },
     { key: 'series', label: 'Series', open: false, limit: 30, sort: 'count' },
     { key: 'folder', label: 'Folder', open: true, limit: 30 },
-    { key: 'ext', label: 'Extension', open: true, limit: 20 },
-    { key: 'year', label: 'Year', open: true, limit: 20 },
+    { key: 'ext', label: 'Extension', open: false, limit: 20 },
+    { key: 'year', label: 'Year', open: false, limit: 20 },
   ];
-  const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'continue', 'shuffle']);
+  const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
+  const COLLECTIONS = new Set(['continue', 'favorite', 'tag']);
+  const ACTION_ICONS = { fav: 'star', seen: 'check', hide: 'eye-off', tags: 'tag', copies: 'copies' };
   const CHUNK = 120;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -73,6 +86,9 @@
   let pathMode = false;
   let dupOnly = false;
   let hiddenOnly = false;
+  let collection = '';
+  let shelfTag = '';
+  let openCardActions = null;
   let seed = randomSeed();
   let selected = emptySelected();
   const expanded = Object.create(null);
@@ -114,13 +130,6 @@
     if (n >= 1024 * 1024) return Math.round(n / (1024 * 1024)) + ' MB';
     if (n >= 1024) return Math.round(n / 1024) + ' KB';
     return n + ' B';
-  }
-
-  function fmtBitrate(bps) {
-    const n = Number(bps);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + ' Mbps';
-    return Math.round(n / 1000) + ' kbps';
   }
 
   function fmtDuration(sec) {
@@ -201,7 +210,6 @@
         list.sort((a, b) => (a.durationSec || 0) - (b.durationSec || 0) || byPath(a, b));
         break;
       case 'recent':
-      case 'continue':
         list.sort((a, b) => {
           const sa = items[a.id] || {};
           const sb = items[b.id] || {};
@@ -233,38 +241,28 @@
     parent.append(span);
   }
 
-  function actButton(act, text, label, active) {
+  function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const use = document.createElementNS(ns, 'use');
+    svg.classList.add('icon');
+    svg.setAttribute('aria-hidden', 'true');
+    use.setAttribute('href', '/icons.svg#' + name);
+    svg.append(use);
+    return svg;
+  }
+
+  function actButton(act, label, active = false) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn btn-small vact' + (active ? ' on' : '');
+    btn.className = 'btn vact' + (active ? ' on' : '');
     btn.dataset.act = act;
-    btn.textContent = text;
+    btn.append(icon(act === 'hide' && label === 'Unhide' ? 'eye' : ACTION_ICONS[act]));
     btn.title = label;
     btn.setAttribute('aria-label', label);
+    if (act === 'fav' || act === 'seen') btn.setAttribute('aria-pressed', String(active));
     if (act === 'hide') btn.disabled = hiddenBusy;
     return btn;
-  }
-
-  function clamp(value, lo, hi) {
-    return Math.max(lo, Math.min(hi, value));
-  }
-
-  function hoverInfo(video) {
-    const box = document.createElement('div');
-    box.className = 'hoverinfo';
-    const source = video._source && video._source !== 'Other' ? video._source : '';
-    const head = document.createElement('div');
-    head.className = 'hi-title';
-    head.textContent = [source, video.folders.join(', ')].filter(Boolean).join(' · ') || 'Metadata';
-    const facts = [];
-    if (video.vcodec) facts.push(String(video.vcodec).toUpperCase());
-    if (video.acodec) facts.push(String(video.acodec).toUpperCase());
-    if (video.bitrate) facts.push(fmtBitrate(video.bitrate));
-    const line = document.createElement('div');
-    line.className = 'hi-meta';
-    line.textContent = facts.join(' · ') || 'Codec details pending';
-    box.append(head, line);
-    return box;
   }
 
   function attachScrub(thumb, video) {
@@ -319,13 +317,19 @@
     if (item.seen) {
       const seen = document.createElement('span');
       seen.className = 'vflag seen';
-      seen.textContent = '✓ Seen';
+      seen.setAttribute('role', 'img');
+      seen.setAttribute('aria-label', 'Seen');
+      seen.title = 'Seen';
+      seen.append(icon('check'));
       parent.append(' ', seen);
     }
     if (item.fav) {
       const fav = document.createElement('span');
       fav.className = 'vflag fav';
-      fav.textContent = '★ Fav';
+      fav.setAttribute('role', 'img');
+      fav.setAttribute('aria-label', 'Favorite');
+      fav.title = 'Favorite';
+      fav.append(icon('star'));
       parent.append(' ', fav);
     }
   }
@@ -391,12 +395,12 @@
     const acts = document.createElement('div');
     acts.className = 'vrow-acts';
     acts.append(
-      actButton('fav', item.fav ? '★' : '☆', item.fav ? 'Remove favorite' : 'Favorite', item.fav),
-      actButton('seen', item.seen ? '✓' : '○', item.seen ? 'Mark unseen' : 'Mark seen', item.seen),
-      actButton('hide', item.hidden ? 'Unhide' : 'Hide', item.hidden ? 'Unhide' : 'Hide', false),
-      actButton('tags', 'Tags', 'Edit tags', false)
+      actButton('fav', item.fav ? 'Remove favorite' : 'Favorite', item.fav),
+      actButton('seen', item.seen ? 'Mark unseen' : 'Mark seen', item.seen),
+      actButton('hide', item.hidden ? 'Unhide' : 'Hide'),
+      actButton('tags', 'Edit tags')
     );
-    if (paths.length > 1) acts.append(actButton('copies', '×' + paths.length, 'Show copies', false));
+    if (paths.length > 1) acts.append(actButton('copies', 'Show copies'));
 
     el.append(pick, thumb, nameWrap,
       cell('vrow-cell vrow-ext', video._ext.toUpperCase()),
@@ -460,6 +464,7 @@
     el.className = 'vcard' + (selectedIds.has(video.id) ? ' selected' : '');
     el.tabIndex = 0;
     el.dataset.id = video.id;
+    el.setAttribute('aria-label', 'Play ' + (video.name || 'video'));
     el.title = (video.name || '') + (paths.length ? '\n' + paths.map((p) => p.rel).join('\n') : '');
 
     const thumb = document.createElement('div');
@@ -480,12 +485,14 @@
       thumb.classList.add('noimg');
       thumb.dataset.ext = video._ext.toUpperCase();
     }
-    addBadge(thumb, 'ext', video._ext.toUpperCase());
     addBadge(thumb, 'dur', fmtDuration(video.durationSec));
-    addBadge(thumb, 'res', video.height ? video.height + 'p' : '');
-    addBadge(thumb, 'copies', paths.length > 1 ? '×' + paths.length : '');
+    if (paths.length > 1) addBadge(thumb, 'copies', '×' + paths.length);
     attachScrub(thumb, video);
-    thumb.append(hoverInfo(video));
+    syncProgress(thumb, video);
+    const play = document.createElement('span');
+    play.className = 'vplay';
+    play.append(icon('play'));
+    thumb.append(play);
 
     const body = document.createElement('div');
     body.className = 'vbody';
@@ -504,16 +511,10 @@
 
     const line1 = document.createElement('div');
     line1.className = 'vline';
-    const facts = [fmtSize(video.size)];
-    if (video.width && video.height) facts.push(video.width + '×' + video.height);
-    line1.textContent = facts.join(' · ');
+    line1.textContent = video.folders[0] || 'Library';
     flags(line1, item);
 
-    const line2 = document.createElement('div');
-    line2.className = 'vline dim';
-    line2.textContent = 'File ' + fmtDate(video._mtime) + ' · Added ' + fmtDate(video.addedAt);
-
-    body.append(name, line1, line2);
+    body.append(name, line1);
 
     if (item.tags && item.tags.length) {
       const tags = document.createElement('div');
@@ -536,14 +537,21 @@
     pick.dataset.id = video.id;
     pick.title = 'Select';
     pick.setAttribute('aria-label', 'Select ' + (video.name || 'video'));
-    acts.append(pick);
-    acts.append(actButton('fav', item.fav ? '★' : '☆', item.fav ? 'Remove favorite' : 'Favorite', item.fav));
-    acts.append(actButton('seen', item.seen ? '✓' : '○', item.seen ? 'Mark unseen' : 'Mark seen', item.seen));
-    acts.append(actButton('hide', item.hidden ? 'Unhide' : 'Hide', item.hidden ? 'Unhide' : 'Hide', false));
-    acts.append(actButton('tags', 'Tags', 'Edit tags', false));
-    if (paths.length > 1) acts.append(actButton('copies', 'Copies', 'Show copies', false));
-    body.append(acts);
+    acts.append(
+      actButton('fav', item.fav ? 'Remove favorite' : 'Favorite', item.fav),
+      actButton('seen', item.seen ? 'Mark unseen' : 'Mark seen', item.seen),
+      actButton('hide', item.hidden ? 'Unhide' : 'Hide'),
+      actButton('tags', 'Edit tags')
+    );
+    if (paths.length > 1) acts.append(actButton('copies', 'Show copies'));
 
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'btn vmore';
+    more.setAttribute('aria-label', 'Video actions');
+    more.setAttribute('aria-expanded', 'false');
+    more.append(icon('more'));
+    thumb.append(pick, more, acts);
     el.append(thumb, body);
     return el;
   }
@@ -593,14 +601,25 @@
     }
   }
 
+  function restoreCardFocus(focus) {
+    const card = focus?.closest('.vcard, .vrow');
+    if (!card || focus.isConnected || document.activeElement !== document.body) return;
+    const next = grid.querySelector(`[data-id="${CSS.escape(card.dataset.id)}"][tabindex]`);
+    const selector = focus.dataset.act ? `[data-act="${CSS.escape(focus.dataset.act)}"]` :
+      focus.matches('.vsel') ? '.vsel' : focus.matches('.vmore') ? '.vmore' : '';
+    (next && ((selector && next.querySelector(selector)) || next) || qInput).focus({ preventScroll: true });
+  }
+
   function refreshCards(ids) {
     const map = new Map();
     for (const video of videos) map.set(video.id, video);
+    const focus = document.activeElement;
     for (const id of ids) {
       const el = grid.querySelector('.vcard[data-id="' + id + '"], .vrow[data-id="' + id + '"]');
       const video = map.get(id);
       if (el && video) el.replaceWith(itemEl(video));
     }
+    restoreCardFocus(focus);
     updateBulkBar();
   }
 
@@ -608,8 +627,22 @@
     return window.ArchivePlayer.resumePosition(items[video.id]?.pos, video.durationSec) > 0;
   }
 
+  function syncProgress(thumb, video) {
+    const pos = window.ArchivePlayer.resumePosition(items[video.id]?.pos, video.durationSec);
+    const existing = thumb.querySelector('progress');
+    if (!pos || !video.durationSec) { existing?.remove(); return; }
+    const meter = existing || document.createElement('progress');
+    meter.max = video.durationSec;
+    meter.value = pos;
+    if (!existing) {
+      meter.setAttribute('aria-label', 'Playback progress');
+      thumb.append(meter);
+    }
+  }
+
   function affectsResults(patch) {
-    if ('hidden' in patch || ((sort === 'recent' || sort === 'continue') && 'lastPlayed' in patch)) return true;
+    if ('hidden' in patch || (sort === 'recent' && 'lastPlayed' in patch) ||
+        (collection === 'favorite' && 'fav' in patch) || (collection === 'tag' && 'tags' in patch)) return true;
     return parsed.terms.some((term) => {
       if (term.field === 'tag') return 'tags' in patch;
       if (term.field !== 'is') return false;
@@ -623,15 +656,19 @@
     let rebuild = false;
     let tagsChanged = false;
     for (const [id, patch] of Object.entries(patches)) {
-      const video = sort === 'continue' && 'pos' in patch ? videoById(id) : null;
+      const video = 'pos' in patch ? videoById(id) : null;
       const couldResume = video && canResume(video);
       localPatch(id, patch);
       rebuild ||= affectsResults(patch);
-      if (video && couldResume !== canResume(video)) rebuild = true;
+      if (video && !rebuild) {
+        const thumb = grid.querySelector(`.vcard[data-id="${CSS.escape(id)}"] .vthumb`);
+        if (thumb) syncProgress(thumb, video);
+      }
+      if (collection === 'continue' && video && couldResume !== canResume(video)) rebuild = true;
       if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
       tagsChanged ||= 'tags' in patch;
     }
-    if (rebuild) apply({ write: false });
+    if (rebuild) apply({ write: false, keepDepth: true });
     else if (cards.length) refreshCards(cards);
     if (cards.length) updateCurationInfo();
     if (tagsChanged) renderTagList();
@@ -869,9 +906,11 @@
 
   function updateBulkBar() {
     const n = selectedIds.size;
+    if (n === 0 && bulkMenu.matches(':popover-open')) bulkMenu.hidePopover();
     bulkControls.hidden = n === 0;
     bulkBar.hidden = bulkControls.hidden && bulkNotice.hidden;
-    bulkCount.textContent = n + ' selected';
+    const label = n + ' selected';
+    if (bulkCount.textContent !== label) bulkCount.textContent = label;
   }
 
   function clearSelection() {
@@ -895,27 +934,31 @@
     updateBulkBar();
   }
 
-  async function changeBulkHidden(ids, hidden, trigger) {
+  async function changeBulkHidden(ids, hidden, trigger, clear = false) {
     if (hiddenBusy || !ids.length) return;
-    const restoreFocus = document.activeElement === trigger;
-    showBulkNotice(hidden ? 'Hiding selected videos…' : 'Restoring hidden videos…');
-    if (hidden) clearSelection();
+    const focused = document.activeElement === trigger;
+    showBulkNotice(hidden ? 'Hiding videos…' : 'Restoring videos…');
     const saved = await savePatches(Object.fromEntries(ids.map((id) => [id, { hidden }])), false);
+    if (saved && hidden) {
+      if (clear) clearSelection();
+      else for (const id of ids) selectedIds.delete(id);
+    }
     if (saved) undoHiddenIds = hidden ? ids : [];
     showBulkNotice(saved
       ? (hidden ? '' : 'Restored ' + ids.length + (ids.length === 1 ? ' video.' : ' videos.'))
-      : (hidden ? 'Could not hide the selected videos.' : 'Could not undo bulk Hide.'));
-    if (restoreFocus && (document.activeElement === document.body || document.activeElement === trigger)) {
-      (bulkUndoBtn.hidden ? bulkDismissBtn : bulkUndoBtn).focus();
+      : (hidden ? 'Could not hide videos.' : 'Could not restore videos.'));
+    const active = document.activeElement;
+    if (focused && (active === document.body || active === trigger || active === qInput || active === $('btnBulkActions'))) {
+      (bulkUndoBtn.hidden ? bulkDismissBtn : bulkUndoBtn).focus({ preventScroll: true });
     }
   }
 
-  function appendChunk() {
+  function appendChunk(limit = renderPos + CHUNK) {
     if (renderPos >= visible.length) {
       sentinel.hidden = true;
       return;
     }
-    const end = Math.min(visible.length, renderPos + CHUNK);
+    const end = Math.min(visible.length, limit);
     const frag = document.createDocumentFragment();
     for (let i = renderPos; i < end; i++) frag.append(itemEl(visible[i]));
     grid.append(frag);
@@ -929,7 +972,10 @@
     if (sentinel.getBoundingClientRect().top < window.innerHeight + 600) appendChunk();
   }
 
-  function renderGrid() {
+  function renderGrid(keepDepth) {
+    const focused = document.activeElement;
+    const depth = keepDepth ? Math.max(renderPos, CHUNK) : CHUNK;
+    closeCardActions();
     grid.textContent = '';
     grid.className = view === 'list' ? 'grid list' : 'grid';
     applyDensity();
@@ -938,21 +984,57 @@
     if (!visible.length) {
       const empty = document.createElement('p');
       empty.className = 'empty';
-      empty.textContent = videos.length ? 'No videos match.' : 'No videos in the library yet. Press Rescan.';
+      empty.textContent = videos.length ? 'No videos in this view.' : 'No videos in the library yet. Use Rescan to check your source.';
       grid.append(empty);
       sentinel.hidden = true;
+      restoreCardFocus(focused);
       return;
     }
-    appendChunk();
+    appendChunk(depth);
+    restoreCardFocus(focused);
   }
 
   function displayValue(group, value) {
     return group.key === 'ext' ? value.toUpperCase() : value;
   }
 
+  function syncFolder(values) {
+    const active = selected.folder;
+    const label = active.size > 1 ? `${active.size} folders` : '';
+    const options = [new Option('All folders', '')];
+    if (label) options.push(new Option(label, '\0'));
+    for (const [value] of values) options.push(new Option(value, value));
+    folderEl.replaceChildren(...options);
+    folderEl.selectedIndex = active.size > 1 ? 1 :
+      Math.max(0, options.findIndex((option) => active.has(option.value)));
+  }
+
+  function renderFilterChips() {
+    activeFilters.replaceChildren();
+    for (const group of GROUPS) {
+      for (const value of selected[group.key]) {
+        const label = displayValue(group, value);
+        const button = document.createElement('button');
+        button.className = 'btn btn-small filter-chip';
+        button.type = 'button';
+        button.textContent = label;
+        button.setAttribute('aria-label', 'Remove ' + group.label + ' filter: ' + label);
+        button.append(icon('close'));
+        button.onclick = () => {
+          selected[group.key].delete(value);
+          apply({ push: true });
+          (activeFilters.firstElementChild || filtersBtn).focus();
+        };
+        activeFilters.append(button);
+      }
+    }
+    const count = activeFilters.childElementCount;
+    $('btnClearFilters').disabled = count === 0;
+    filtersBtn.classList.toggle('active', !facets.hidden || count > 0);
+  }
+
   function renderFacets() {
-    const sidebar = facetList.parentElement;
-    const sidebarTop = sidebar.scrollTop;
+    const sidebarTop = facets.scrollTop;
     const focus = document.activeElement;
     const previous = Array.from(facetList.children, (facet) => ({
       open: facet.open,
@@ -960,8 +1042,9 @@
       scrollTop: facet.lastElementChild.scrollTop,
     }));
     let nextFocus;
-    facetList.textContent = '';
+    if (!facets.hidden) facetList.textContent = '';
     for (const [i, group] of GROUPS.entries()) {
+      if (facets.hidden && group.key !== 'folder') continue;
       const oldFacet = previous[i];
       const restoreFocus = oldFacet?.focused;
       const counts = new Map();
@@ -988,6 +1071,8 @@
         // Series stays count-first: singleton fallback values would otherwise bury real series.
         return group.sort === 'count' ? b[1] - a[1] || byName : byName;
       });
+      if (group.key === 'folder') syncFolder(values);
+      if (facets.hidden) continue;
 
       const details = document.createElement('details');
       details.className = 'facet';
@@ -1008,9 +1093,11 @@
         body.append(none);
       } else {
         const limit = expanded[group.key] ? values.length : (group.limit || 30);
+        const most = values.reduce((max, entry) => Math.max(max, entry[1]), 1);
         for (const [value, count] of values.slice(0, limit)) {
           const row = document.createElement('label');
           row.className = 'facet-row' + (count ? '' : ' zero');
+          row.style.setProperty('--share', (count / most * 100) + '%');
           const cb = document.createElement('input');
           cb.type = 'checkbox';
           cb.checked = selected[group.key].has(value);
@@ -1043,7 +1130,8 @@
       facetList.append(details);
       body.scrollTop = oldFacet?.scrollTop || 0;
     }
-    sidebar.scrollTop = sidebarTop;
+    facets.scrollTop = sidebarTop;
+    renderFilterChips();
     if (nextFocus) {
       nextFocus.focus({ preventScroll: true });
       const scroll = nextFocus.closest('.facet-body');
@@ -1057,22 +1145,62 @@
   }
 
   function updateInfo(ms) {
-    resultInfo.textContent = visible.length + ' of ' + videos.length + ' videos · ' + ms.toFixed(1) + ' ms';
-    resultInfo.classList.toggle('slow', ms > 50);
+    const text = visible.length === videos.length ? videos.length + ' videos' : visible.length + ' of ' + videos.length + ' videos';
+    if (resultInfo.textContent !== text) resultInfo.textContent = text;
+    resultInfo.title = ms.toFixed(1) + ' ms';
   }
 
   function applyDensity() {
-    grid.style.setProperty('--card-min', Math.round(160 + density * 1.8) + 'px');
+    grid.dataset.density = density;
   }
 
-  function syncDupButton() {
-    dupBtn.classList.toggle('active', dupOnly);
-    dupBtn.setAttribute('aria-pressed', dupOnly ? 'true' : 'false');
+  function syncCollections() {
+    const shelf = dupOnly || hiddenOnly || collection === 'favorite' || collection === 'tag';
+    allBtn.setAttribute('aria-pressed', String(!shelf && !collection));
+    continueBtn.setAttribute('aria-pressed', String(collection === 'continue'));
+    dupBtn.setAttribute('aria-pressed', String(dupOnly));
+    hiddenBtn.setAttribute('aria-pressed', String(hiddenOnly));
+    favoritesBtn.setAttribute('aria-pressed', String(collection === 'favorite'));
+    shelvesBtn.classList.toggle('active', shelf);
+    shelfLabel.textContent = hiddenOnly ? 'Hidden' : dupOnly ? 'Duplicates' :
+      collection === 'favorite' ? 'Favorites' : collection === 'tag' ? shelfTag : 'Shelves';
+    shelvesBtn.setAttribute('aria-label', shelf ? 'Shelves: ' + shelfLabel.textContent : 'Shelves');
   }
 
-  function syncHiddenButton() {
-    hiddenBtn.classList.toggle('active', hiddenOnly);
-    hiddenBtn.setAttribute('aria-pressed', hiddenOnly ? 'true' : 'false');
+  function browseCollection(next, tag = '') {
+    if (next === 'continue') sort = 'recent';
+    collection = COLLECTIONS.has(next) ? next : '';
+    hiddenOnly = next === 'hidden';
+    dupOnly = next === 'duplicates';
+    shelfTag = tag;
+    sortEl.value = sort;
+    if (shelves.matches(':popover-open')) shelves.hidePopover();
+    apply({ push: true });
+  }
+
+  function renderShelfTags() {
+    const tags = new Map();
+    for (const video of videos) {
+      const item = items[video.id];
+      if (!item || item.hidden) continue;
+      for (const tag of item.tags || []) tags.set(tag.toLowerCase(), tags.get(tag.toLowerCase()) || tag);
+    }
+    shelfTags.replaceChildren();
+    for (const label of [...tags.values()].sort(collator.compare)) {
+      const button = document.createElement('button');
+      button.className = 'option';
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(collection === 'tag' && shelfTag.toLowerCase() === label.toLowerCase()));
+      button.onclick = () => browseCollection('tag', label);
+      shelfTags.append(button);
+    }
+    if (!tags.size) {
+      const empty = document.createElement('p');
+      empty.className = 'facet-none';
+      empty.textContent = 'Tag a video to start a shelf.';
+      shelfTags.append(empty);
+    }
   }
 
   function updateDupCount() {
@@ -1088,8 +1216,10 @@
     viewGridBtn.setAttribute('aria-pressed', view === 'grid' ? 'true' : 'false');
     viewListBtn.classList.toggle('active', view === 'list');
     viewListBtn.setAttribute('aria-pressed', view === 'list' ? 'true' : 'false');
-    densityEl.value = String(Math.round(density));
-    blurEl.checked = blur;
+    densityEl.value = String(density);
+    densityEl.disabled = view === 'list';
+    blurEl.setAttribute('aria-pressed', String(blur));
+    blurEl.classList.toggle('active', blur);
     scrubEl.checked = hoverScrub;
     document.body.classList.toggle('blur-thumbs', blur);
     applyDensity();
@@ -1097,8 +1227,8 @@
 
   function applyPrefs() {
     if (!viewFromHash) view = prefs.view === 'list' ? 'list' : 'grid';
-    const d = Number(prefs.density);
-    density = Number.isFinite(d) ? clamp(d, 0, 100) : 40;
+    const d = Number(prefs.density ?? 40);
+    density = d < 30 ? 20 : d > 52 ? 65 : 40;
     blur = typeof prefs.blur === 'boolean' ? prefs.blur : !!(privacyDefaults && privacyDefaults.blurThumbsByDefault);
     hoverScrub = typeof prefs.hoverScrub === 'boolean'
       ? prefs.hoverScrub : !!(previewsInfo && previewsInfo.enabled);
@@ -1162,6 +1292,8 @@
     if (pathMode) params.set('path', '1');
     if (dupOnly) params.set('dup', '1');
     if (hiddenOnly) params.set('hidden', '1');
+    if (collection) params.set('shelf', collection);
+    if (collection === 'tag') params.set('tag', shelfTag);
     params.set('view', view);
     if (sort === 'shuffle') params.set('seed', String(seed));
     for (const group of GROUPS) {
@@ -1181,6 +1313,11 @@
   function readHash(params = new URLSearchParams(location.hash.slice(1))) {
     q = params.get('q') || '';
     sort = params.get('sort') || 'path';
+    const shelf = params.get('shelf');
+    shelfTag = shelf === 'tag' ? params.get('tag') || '' : '';
+    collection = sort === 'continue' ? 'continue' :
+      COLLECTIONS.has(shelf) && (shelf !== 'tag' || shelfTag) ? shelf : '';
+    if (sort === 'continue') sort = 'recent';
     if (!SORTS.has(sort)) sort = 'path';
     pathMode = params.get('path') === '1';
     dupOnly = params.get('dup') === '1';
@@ -1209,19 +1346,20 @@
     const options = opts || {};
     const started = performance.now();
     parsed = S.parse(q);
-    const continuing = sort === 'continue';
-    continueBtn.classList.toggle('active', continuing);
-    continueBtn.setAttribute('aria-pressed', String(continuing));
+    syncCollections();
+    const tag = shelfTag.toLowerCase();
     const search = { pathMode, items, showHidden: hiddenOnly };
     queryMatches = videos.filter((video) =>
-      (!continuing || canResume(video)) &&
+      (collection !== 'continue' || canResume(video)) &&
+      (collection !== 'favorite' || items[video.id]?.fav) &&
+      (collection !== 'tag' || items[video.id]?.tags?.some((value) => value.toLowerCase() === tag)) &&
       (!hiddenOnly || items[video.id]?.hidden) &&
       (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
       S.matches(video, parsed, search));
     const list = queryMatches.filter((video) => passesFacets(video, null));
     sortList(list);
     visible = list;
-    renderGrid();
+    renderGrid(options.keepDepth);
     renderFacets();
     updateInfo(performance.now() - started);
     if (options.write !== false) writeHash(options.push ? 'push' : 'replace');
@@ -1232,8 +1370,6 @@
     clearTimeout(debounce);
     syncControls();
     syncViewControls();
-    syncDupButton();
-    syncHiddenButton();
     apply(options);
   }
 
@@ -1269,7 +1405,7 @@
     updateDupCount();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
     libState.textContent = 'Library scanned ' + scanned + (data.scan && data.scan.state === 'scanning' ? ' · scanning' : '');
-    apply({ write: false });
+    apply({ write: false, keepDepth: true });
   }
 
   async function refreshLibrary() {
@@ -1348,18 +1484,15 @@
     savePrefs({ view: 'list' });
   });
 
-  densityEl.addEventListener('input', () => {
-    density = clamp(Number(densityEl.value) || 0, 0, 100);
-    applyDensity();
-  });
-
   densityEl.addEventListener('change', () => {
-    savePrefs({ density: Math.round(density) });
+    density = Number(densityEl.value);
+    applyDensity();
+    savePrefs({ density });
   });
 
-  blurEl.addEventListener('change', () => {
-    blur = blurEl.checked;
-    document.body.classList.toggle('blur-thumbs', blur);
+  blurEl.addEventListener('click', () => {
+    blur = !blur;
+    syncViewControls();
     savePrefs({ blur });
   });
 
@@ -1372,21 +1505,30 @@
     setPreviewEnabled(hoverScrub);
   });
 
-  dupBtn.addEventListener('click', () => {
-    dupOnly = !dupOnly;
-    syncDupButton();
-    apply({ push: true });
+  allBtn.addEventListener('click', () => {
+    q = qInput.value = '';
+    selected = emptySelected();
+    clearTimeout(debounce);
+    if (collection === 'continue') sort = 'path';
+    browseCollection('');
+  });
+  continueBtn.addEventListener('click', () => browseCollection('continue'));
+  favoritesBtn.addEventListener('click', () => browseCollection('favorite'));
+  hiddenBtn.addEventListener('click', () => browseCollection('hidden'));
+  dupBtn.addEventListener('click', () => browseCollection('duplicates'));
+  shelves.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'open') renderShelfTags();
   });
 
-  hiddenBtn.addEventListener('click', () => {
-    hiddenOnly = !hiddenOnly;
-    syncHiddenButton();
-    apply({ push: true });
+  filtersBtn.addEventListener('click', () => {
+    facets.hidden = !facets.hidden;
+    filtersBtn.setAttribute('aria-expanded', String(!facets.hidden));
+    renderFacets();
   });
-
-  continueBtn.addEventListener('click', () => {
-    sort = sort === 'continue' ? 'recent' : 'continue';
-    syncControls();
+  folderEl.addEventListener('change', () => {
+    if (folderEl.value === '\0') return;
+    selected.folder.clear();
+    if (folderEl.value) selected.folder.add(folderEl.value);
     apply({ push: true });
   });
 
@@ -1402,20 +1544,10 @@
     refreshLibrary();
   });
 
-  document.getElementById('btnClearFilters').addEventListener('click', () => {
-    q = '';
-    qInput.value = '';
+  $('btnClearFilters').addEventListener('click', () => {
     selected = emptySelected();
-    dupOnly = false;
-    hiddenOnly = false;
-    syncDupButton();
-    syncHiddenButton();
-    if (sort === 'continue') {
-      sort = 'recent';
-      sortEl.value = sort;
-    }
-    clearTimeout(debounce);
     apply({ push: true });
+    filtersBtn.focus({ preventScroll: true });
   });
 
   facetList.addEventListener('change', (e) => {
@@ -1429,7 +1561,28 @@
     apply({ push: true });
   });
 
+  function closeCardActions() {
+    if (!openCardActions) return;
+    openCardActions.setAttribute('aria-expanded', 'false');
+    openCardActions.closest('.vcard').classList.remove('actions-open');
+    openCardActions = null;
+  }
+  document.addEventListener('pointerdown', (event) => {
+    if (openCardActions && !openCardActions.closest('.vcard').contains(event.target)) closeCardActions();
+  });
+
   grid.addEventListener('click', (e) => {
+    const more = e.target.closest('.vmore');
+    if (more) {
+      const show = more !== openCardActions;
+      closeCardActions();
+      if (show) {
+        openCardActions = more;
+        more.setAttribute('aria-expanded', 'true');
+        more.closest('.vcard').classList.add('actions-open');
+      }
+      return;
+    }
     const btn = e.target.closest('button[data-act]');
     if (btn) {
       if (btn.disabled) return;
@@ -1440,7 +1593,10 @@
       switch (btn.dataset.act) {
         case 'fav': savePatches({ [id]: { fav: !item.fav } }); break;
         case 'seen': savePatches({ [id]: { seen: !item.seen } }); break;
-        case 'hide': savePatches({ [id]: { hidden: !item.hidden } }); break;
+        case 'hide':
+          if (item.hidden) savePatches({ [id]: { hidden: false } });
+          else changeBulkHidden([id], true, btn);
+          break;
         case 'tags': openTagDialog(id); break;
         case 'copies': openCopiesDialog(id); break;
         default: break;
@@ -1453,6 +1609,11 @@
   });
 
   grid.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openCardActions) {
+      openCardActions.focus();
+      closeCardActions();
+      return;
+    }
     if (e.key !== 'Enter') return;
     if (document.body.classList.contains('privacy-on')) return;
     const cardEl = e.target.closest('.vcard, .vrow');
@@ -1486,8 +1647,9 @@
     if (!ids.length) return;
     const kind = btn.dataset.bulk;
     if (kind === 'hide') {
+      bulkMenu.hidePopover();
       const newlyHidden = ids.filter((id) => !items[id]?.hidden);
-      if (newlyHidden.length) changeBulkHidden(newlyHidden, true, btn);
+      if (newlyHidden.length) changeBulkHidden(newlyHidden, true, $('btnBulkActions'), true);
       else clearSelection();
       return;
     }
@@ -1520,7 +1682,10 @@
     if (kind === 'unhide') clearSelection();
   });
 
-  document.getElementById('btnClearSel').addEventListener('click', clearSelection);
+  $('btnClearSel').addEventListener('click', () => {
+    clearSelection();
+    (grid.querySelector('.vcard, .vrow') || qInput).focus({ preventScroll: true });
+  });
   bulkUndoBtn.addEventListener('click', () => changeBulkHidden(undoHiddenIds, false, bulkUndoBtn));
   bulkDismissBtn.addEventListener('click', () => {
     if (hiddenBusy) return;
@@ -1549,7 +1714,13 @@
     renderTagCurrent();
   });
 
-  tagDialog.addEventListener('close', () => { tagTarget = null; });
+  tagDialog.addEventListener('close', () => {
+    if (document.activeElement === document.body) {
+      const button = grid.querySelector(`[data-id="${CSS.escape(tagTarget || '')}"] [data-act="tags"]`);
+      (button || qInput).focus({ preventScroll: true });
+    }
+    tagTarget = null;
+  });
 
   document.getElementById('btnSaveSearch').addEventListener('click', () => {
     const name = window.prompt('Name for this saved view:', q.trim() || 'Library view');
@@ -1625,8 +1796,7 @@
 
   readHash();
   syncControls();
-  syncDupButton();
-  syncHiddenButton();
+  syncCollections();
   (async () => {
     await Promise.all([loadState(), loadStatus()]);
     applyPrefs();

@@ -7,6 +7,9 @@
   const logEl = $('log');
   const overlay = $('overlay');
   const stopBtn = $('btnStopScan');
+  const rescanBtn = $('btnRescan');
+  const scanNotice = $('scanNotice');
+  const scanLabel = $('scanLabel');
   const coverEl = $('privacyCover');
 
   let es = null;
@@ -15,10 +18,12 @@
   let lastSeq = 0;
   let privacy = { coverKey: 'Backquote', blurThumbsByDefault: false };
   let quitErrorPending = false;
+  let stopPending = false;
+  let rescanPending = false;
 
   function setChip(kind, text) {
     chip.className = 'chip chip-' + kind;
-    chip.textContent = text;
+    if (chip.textContent !== text) chip.textContent = text;
   }
 
   function showOverlay(title, text) {
@@ -71,9 +76,7 @@
     if (s.scan && s.scan.state === 'error') return ['bad', 'Scan error'];
     if (s.scan && s.scan.state === 'stalled') return ['bad', 'Scan stalled'];
     if (s.scan && s.scan.state === 'cancelled') return ['warn', 'Scan stopped'];
-    if (s.scan && s.scan.state === 'stopping') return ['warn', 'Stopping scan...'];
     if (s.scan && s.scan.state === 'interrupted') return ['warn', 'Scan interrupted'];
-    if (s.scan && (s.scan.state === 'scanning' || s.scan.state === 'starting')) return ['warn', 'Scanning...'];
     if (s.state && s.state.lastError) return ['bad', 'State not saved'];
     if (s.mount && s.mount.refreshWarning) return ['warn', 'Using cached directory list'];
     const m = s.mount ? s.mount.state : '';
@@ -90,8 +93,19 @@
     return !!s && (s.state === 'starting' || s.state === 'scanning' || s.state === 'stopping');
   }
 
-  function setStopVisible(s) {
-    stopBtn.hidden = !scanBusy(s);
+  function renderScan(s = {}) {
+    const busy = scanBusy(s);
+    const stopping = s.state === 'stopping';
+    const label = stopping ? 'Stopping…' : 'Scanning…';
+    if (scanLabel.textContent !== label) scanLabel.textContent = label;
+    scanNotice.classList.toggle('scanning', busy && !stopping);
+    const focused = document.activeElement;
+    scanNotice.hidden = !busy;
+    rescanBtn.hidden = busy;
+    if (!busy && scanNotice.contains(focused)) rescanBtn.focus({ preventScroll: true });
+    if (busy && focused === rescanBtn && !stopping) stopBtn.focus({ preventScroll: true });
+    stopBtn.disabled = stopping || stopPending;
+    renderKV($('kv-scan'), scanRows(s));
   }
 
   function scanRows(s) {
@@ -131,8 +145,7 @@
       ['Managed by Archive', s.mount.managed ? 'yes' : 'no'],
       ['Directory refresh', s.mount.refreshWarning || '-'],
     ]);
-    renderKV($('kv-scan'), scanRows(s.scan || {}));
-    setStopVisible(s.scan);
+    renderScan(s.scan);
     window.dispatchEvent(new CustomEvent('archive:status', { detail: s }));
   }
 
@@ -194,9 +207,7 @@
     });
     es.addEventListener('log', (e) => addLog(JSON.parse(e.data)));
     es.addEventListener('scan', (e) => {
-      const sc = JSON.parse(e.data);
-      renderKV($('kv-scan'), scanRows(sc));
-      setStopVisible(sc);
+      renderScan(JSON.parse(e.data));
     });
     es.addEventListener('shutdown', () => {
       stopWith('Archive is shutting down', 'You can close this window.', 'Stopping...');
@@ -231,26 +242,33 @@
   }, 10000);
 
   stopBtn.addEventListener('click', async () => {
+    stopPending = true;
     stopBtn.disabled = true;
     try {
       const r = await fetch('/api/scan/cancel', { method: 'POST', headers: { 'X-Archive': '1' } });
       if (r.status === 409) setChip('warn', 'No scan running');
       else if (!r.ok) setChip('bad', 'Cancel failed');
-      else setChip('warn', 'Stopping scan...');
     } catch (_) {
       setChip('bad', 'Cancel failed');
     } finally {
-      stopBtn.disabled = false;
+      stopPending = false;
+      stopBtn.disabled = scanLabel.textContent === 'Stopping…';
     }
   });
 
-  $('btnRescan').addEventListener('click', async () => {
+  rescanBtn.addEventListener('click', async () => {
+    if (rescanPending) return;
+    rescanPending = true;
+    rescanBtn.setAttribute('aria-disabled', 'true');
     try {
       const r = await fetch('/api/rescan', { method: 'POST', headers: { 'X-Archive': '1' } });
       if (r.status === 409) setChip('warn', 'Scan already running');
       else if (!r.ok) setChip('bad', 'Rescan failed');
     } catch (_) {
       setChip('bad', 'Rescan failed');
+    } finally {
+      rescanPending = false;
+      rescanBtn.removeAttribute('aria-disabled');
     }
   });
 
@@ -258,13 +276,12 @@
   const statusBtn = $('btnStatus');
 
   statusBtn.addEventListener('click', () => {
-    const open = !statusPanel.open;
-    statusPanel.open = open;
-    statusBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    statusPanel.showModal();
+    statusBtn.setAttribute('aria-expanded', 'true');
   });
 
-  statusPanel.addEventListener('toggle', () => {
-    statusBtn.setAttribute('aria-expanded', statusPanel.open ? 'true' : 'false');
+  statusPanel.addEventListener('close', () => {
+    statusBtn.setAttribute('aria-expanded', 'false');
   });
 
   document.addEventListener('keydown', (e) => {
@@ -277,13 +294,6 @@
     e.stopImmediatePropagation();
     toggleCover();
   }, true);
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !coverEl.open && !document.body.classList.contains('player-open') && statusPanel.open) {
-      statusPanel.open = false;
-      statusBtn.focus();
-    }
-  });
 
   const quitBtn = $('btnQuit');
   const quitDialog = $('quitDialog');

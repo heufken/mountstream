@@ -31,6 +31,10 @@
   let fullBtn = null;
   let prevBtn = null;
   let nextBtn = null;
+  let upNextBtn = null;
+  let upNextImage = null;
+  let upNextName = null;
+  let upNextEnd = null;
   let revealBtn = null;
   let vlcBtn = null;
   let volEl = null;
@@ -57,6 +61,7 @@
   let saveTimer = null;
   let lastFocus = null;
   let lastFocusId = null;
+  let libraryScroll = 0;
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -137,8 +142,10 @@
     titleEl = el('div', 'player-title', '');
     titleEl.id = 'playerTitle';
     queueEl = el('div', 'player-queue', '');
-    prevBtn = button('⏮', 'Previous video');
-    nextBtn = button('⏭', 'Next video');
+    prevBtn = button('', 'Previous video');
+    nextBtn = button('', 'Next video');
+    prevBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#previous"/></svg>';
+    nextBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="/icons.svg#next"/></svg>';
     autoEl = document.createElement('input');
     autoEl.type = 'checkbox';
     autoEl.id = 'playerAutoplay';
@@ -147,11 +154,12 @@
     autoLabel.append(autoEl, document.createTextNode(' Autoplay'));
     revealBtn = button('Reveal', 'Show the file in Explorer');
     vlcBtn = button('VLC', 'Open this file in VLC');
-    const closeBtn = button('✕', 'Close player');
+    const closeBtn = button('Back to library', 'Back to library');
+    closeBtn.insertAdjacentHTML('afterbegin', '<svg class="icon" aria-hidden="true"><use href="/icons.svg#back"/></svg>');
     closeBtn.addEventListener('click', close);
     const actions = el('div', 'player-actions');
-    actions.append(prevBtn, nextBtn, autoLabel, revealBtn, vlcBtn, closeBtn);
-    top.append(titleEl, queueEl, actions);
+    actions.append(prevBtn, nextBtn, autoLabel);
+    top.append(closeBtn, titleEl, queueEl, actions);
 
     stage = el('div', 'player-stage');
     video = document.createElement('video');
@@ -186,7 +194,7 @@
     volEl.value = '100';
     volEl.setAttribute('aria-label', 'Volume');
     speedBtn = document.createElement('select');
-    speedBtn.className = 'player-speed';
+    speedBtn.className = 'select player-speed';
     speedBtn.title = 'Playback speed';
     speedBtn.setAttribute('aria-label', 'Playback speed');
     for (const rate of RATES) {
@@ -207,9 +215,21 @@
     noteEl = el('span', 'player-note', '');
     summary.append(noteEl);
     detailsBody = el('div', 'player-details-body');
-    detailsEl.append(summary, detailsBody);
+    const fileActions = el('div', 'player-file-actions');
+    fileActions.append(revealBtn, vlcBtn);
+    detailsEl.append(summary, detailsBody, fileActions);
 
-    root.append(top, stage, controls, detailsEl);
+    const upNext = el('aside', 'player-next');
+    upNextBtn = button('', 'Play next video');
+    upNextImage = el('img', '');
+    upNextImage.alt = '';
+    upNextImage.addEventListener('error', () => { upNextImage.hidden = true; });
+    upNextName = el('span', '');
+    upNextEnd = el('p', 'muted', 'No more videos in this view.');
+    upNextBtn.append(upNextImage, upNextName);
+    upNextBtn.addEventListener('click', () => step(1));
+    upNext.append(el('h2', '', 'Up next'), upNextBtn, upNextEnd);
+    root.append(top, stage, controls, detailsEl, upNext);
     document.body.append(root);
 
     wire();
@@ -428,11 +448,22 @@
     titleEl.textContent = current.name || '(untitled)';
     queueEl.textContent = (index + 1) + ' / ' + queue.length;
     const focused = document.activeElement;
-    if ((focused === prevBtn && index <= 0) || (focused === nextBtn && index >= queue.length - 1)) {
+    const upcoming = queue[index + 1];
+    if ((focused === prevBtn && index <= 0) || ((focused === nextBtn || focused === upNextBtn) && !upcoming)) {
       root.focus();
     }
     prevBtn.disabled = index <= 0;
     nextBtn.disabled = index >= queue.length - 1;
+    upNextBtn.hidden = !upcoming;
+    upNextEnd.hidden = !!upcoming;
+    if (upcoming) {
+      upNextName.textContent = upcoming.name || '(untitled)';
+      upNextBtn.setAttribute('aria-label', 'Play next: ' + upNextName.textContent);
+      upNextImage.hidden = !upcoming.hasThumb;
+      if (upcoming.hasThumb) upNextImage.src = '/thumb/' + upcoming.id + '.jpg';
+    } else {
+      upNextImage.removeAttribute('src');
+    }
     renderDetails();
     if ('mediaSession' in navigator && 'MediaMetadata' in window) {
       try {
@@ -738,6 +769,7 @@
     copy = typeof opts?.copy === 'string' ? opts.copy : '';
     lastFocus = document.activeElement;
     lastFocusId = id;
+    libraryScroll = window.scrollY;
     root.classList.remove('pip-min');
     document.body.classList.remove('player-pip');
     root.hidden = false;
@@ -768,6 +800,7 @@
     current = null;
     copy = '';
     restoreLibraryFocus();
+    window.scrollTo(0, libraryScroll);
   }
 
   function pauseForPrivacy() {

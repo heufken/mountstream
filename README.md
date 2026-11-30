@@ -32,15 +32,16 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 
 ## Everyday use
 
-- Search, facets, sorts, saved searches: PRD F1–F5. Curation: PRD F8–F9.
-- `Grid` / `List`, size slider, blur, hover scrub, duplicates, hidden videos. Press `` ` `` in
-  the Archive window to cover it, pause playback, and exit PiP. Press it again to uncover.
-- After bulk Hide, use **Undo** in the bottom bar to restore that batch.
-- Player: click a card. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
-  Resume, queue, speed, volume, shortcuts, PiP (minimizes to the library while active),
-  autoplay-next, Reveal, VLC.
-- **Continue watching** shows videos with resume points, most recent first.
-- `Status` shows mount, scan, previews, state-save health, and the live log.
+- Browse with **Folder** or open **Filters** for live counts and saved views. Use **Shelves** for
+  Favorites, Tags, Hidden, and Duplicates. **Continue watching** starts with the last played video.
+- Switch between **Grid** and **List**. Choose **Large**, **Balanced**, or **Compact** for the grid.
+- Hover or focus a tile to favorite, mark seen, hide, or tag it. Check videos to use **Actions** in
+  the library toolbar. After hiding videos, use **Undo** there to restore them.
+- Turn on thumbnail blur with **Privacy**. Press `` ` `` to cover Archive, pause playback, and exit
+  PiP. Press it again to uncover.
+- Click a video to play. **Up next** follows the current results. **Back to library** returns to the
+  original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
+- **Status** shows mount, scan, previews, state-save health, and logs. The hover scrub setting is there too.
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
 - `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
@@ -134,7 +135,7 @@ Manual end-to-end list: `M8-TESTS.md`.
 ## Cold-boot checklist (M8)
 
 1. Reboot, or make sure no `node.exe`, `rclone.exe`, or `X:` mount is left over.
-2. Double-click `Archive.exe` once. One window opens; the chip goes Mounting → Mounted.
+2. Double-click `Archive.exe` once. One window opens and shows scan progress until the library is ready.
 3. `Status` shows build `0.8.4-m8`, a live log, and no unexpected error.
 4. The library count updates when the startup scan finishes, without pressing `Rescan`.
    Search returns results in well under a second.
