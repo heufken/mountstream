@@ -85,6 +85,99 @@ test('one backup per day, pruned to 14', (t) => {
   assert.ok(daily.includes('state-' + stamp + '.json'));
 });
 
+test('unreadable state stays read-only without replacing its source', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const file = path.join(tmp.dir, 'state.json');
+  const empty = { version: 1, items: {}, savedSearches: [], prefs: {} };
+  for (const [source, error] of [
+    [null, /Cannot load state\.json/], // Reading a directory fails with a non-ENOENT error.
+    ['{', /invalid JSON/],
+    ['{}', /"items"/],
+    ['{"version":2,"items":{}}', /version/],
+    ['{"items":{"0123456789abcdef":false}}', /item must be an object/],
+    ['{"items":{},"savedSearches":[false]}', /saved search/],
+    ['{"items":{},"prefs":[]}', /"prefs"/],
+  ]) {
+    if (source === null) fs.mkdirSync(file);
+    else fs.writeFileSync(file, source);
+
+    assert.deepEqual(store.init(tmp.cfg), empty);
+    assert.match(store.status().lastError, error);
+    assert.throws(() => store.patch({ prefs: { view: 'list' } }), { status: 503 });
+    assert.throws(() => store.patchItem(ID_A, { fav: true }), { status: 503 });
+    assert.throws(() => store.removeItem(ID_A), { status: 503 });
+    assert.throws(() => store.replace({ items: {} }), { status: 503 });
+    assert.throws(() => store.scheduleSave(), { status: 503 });
+    store.flushSync();
+    assert.deepEqual(store.get(), empty);
+    assert.equal(store.status().dirty, false);
+    assert.match(store.status().lastError, error);
+    assert.equal(fs.existsSync(tmp.cfg.backupsDir), false);
+    if (source === null) {
+      assert.equal(fs.statSync(file).isDirectory(), true);
+      fs.rmdirSync(file);
+    } else {
+      assert.equal(fs.readFileSync(file, 'utf8'), source);
+    }
+  }
+
+  fs.writeFileSync(file, JSON.stringify(empty));
+  store.init(tmp.cfg);
+  assert.equal(store.status().lastError, '');
+  store.patchItem(ID_A, { fav: true });
+  store.flushSync();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).items[ID_A], { fav: true });
+});
+
+test('each import backs up pending curation without changing the daily backup', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const disk = { version: 1, items: { [ID_A]: { fav: true } }, savedSearches: [], prefs: {} };
+  fs.writeFileSync(path.join(tmp.dir, 'state.json'), JSON.stringify(disk));
+  store.init(tmp.cfg);
+  const [daily] = fs.readdirSync(tmp.cfg.backupsDir);
+
+  store.patchItem(ID_A, { seen: true });
+  store.patch({ prefs: { density: 2 }, savedSearches: [{ name: 'Favs', q: 'is:fav' }] });
+  const before = structuredClone(store.get());
+  store.replace({ items: { [ID_B]: { seen: true } } });
+  const between = structuredClone(store.get());
+  store.replace({ items: { [ID_C]: { pos: 2, lastPlayed: 100, plays: 3 } } });
+  store.flushSync();
+  store.init(tmp.cfg);
+  assert.deepEqual(store.get().items[ID_C], { pos: 2, lastPlayed: 100, plays: 3 });
+
+  const readBackup = (name) => JSON.parse(fs.readFileSync(path.join(tmp.cfg.backupsDir, name), 'utf8'));
+  const imports = fs.readdirSync(tmp.cfg.backupsDir).filter((name) => /^state-import-.*\.json$/.test(name));
+  assert.equal(imports.length, 2);
+  assert.deepEqual(new Set(imports.map(readBackup)), new Set([before, between]));
+  assert.deepEqual(readBackup(daily), disk);
+});
+
+test('an import backup failure leaves pending curation and its save intact', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  store.patchItem(ID_A, { fav: true });
+  const before = structuredClone(store.get());
+  const status = store.status();
+  const rename = fs.renameSync;
+  fs.renameSync = () => { throw new Error('backup rename failed'); };
+  try {
+    assert.throws(() => store.replace({ items: {} }), { status: 500, message: /backup rename failed/ });
+  } finally {
+    fs.renameSync = rename;
+  }
+  const file = path.join(tmp.dir, 'state.json');
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(fs.readdirSync(tmp.cfg.backupsDir), []);
+  assert.deepEqual(store.get(), before);
+  assert.deepEqual(store.status(), status);
+  store.flushSync();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), before);
+});
+
 test('import replaces state and rejects malformed input', (t) => {
   const tmp = tempCfg();
   t.after(tmp.cleanup);
@@ -108,6 +201,9 @@ test('import replaces state and rejects malformed input', (t) => {
   assert.equal(state.prefs.view, 'list');
 
   assert.throws(() => store.replace({ items: [] }), /items/);
+  assert.throws(() => store.replace({ items: { [ID_A]: false } }), /item must be an object/);
+  assert.throws(() => store.replace({ items: { [ID_A]: { tags: ['valid', 123] } } }), /tags/);
+  assert.deepEqual(store.get().items, { [ID_B]: { seen: true, tags: ['imported'] } });
   assert.throws(() => store.patchItem('not-an-id', { fav: true }), /video id/);
   assert.throws(() => store.patch({ items: { [ID_A]: { fav: 'yes' } } }), /true or false/);
 

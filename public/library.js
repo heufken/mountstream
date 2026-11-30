@@ -1471,11 +1471,14 @@
         headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null);
+        throw new Error(failure && failure.error ? failure.error : 'HTTP ' + res.status);
+      }
       await loadState();
       apply({ write: false });
-    } catch (_) {
-      window.alert('Import failed; the current state was not changed.');
+    } catch (e) {
+      window.alert('Import failed: ' + e.message);
     }
   });
 

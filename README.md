@@ -68,7 +68,8 @@ a MessageBox and append to `data\logs\launcher.log`.
 
 `library.json` and `state.json` are versioned JSON. Unknown fields are ignored; state is
 keyed by content ID, so moves and renames do not lose curation. Daily state backups are
-in `data\backups\` (14 kept). Export/import is in `Status` → `Curation`.
+in `data\backups\` (14 kept). Export/import is in `Status` → `Curation`. Import
+requires a separate backup of the current curation, including unsaved edits.
 
 ## Plan B: run without Archive.exe
 
@@ -103,6 +104,7 @@ provide the separate app-mode profile.
 | `.ts` will not play or seek is slow | Remux starts ffmpeg at the seek point and re-encodes audio to AAC. If the codec is unsupported (for example HEVC without a decoder), use "Open in VLC". |
 | High CPU / disk use | Previews pause during playback and scans. Stop the scan or turn off `Hover scrub`. The rclone VFS cache is capped by `rcloneCacheMaxSize`. |
 | Need a clean library rebuild | Quit, move `data\library.json` aside, start Archive and rescan. Keep `state.json`: curation is keyed by content ID. |
+| Cannot read curation state at startup | Quit, preserve the unreadable `data\state.json`, and restore a known-good state backup before restarting. Archive will not overwrite unreadable state. |
 
 Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,
 `startup-error.log`. Backups: `data\backups\`.
