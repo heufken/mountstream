@@ -32,9 +32,9 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 
 ## Everyday use
 
-- Browse with **Folder** or open **Filters** for live counts and saved views. Use **Shelves** for
+- Open **Filters** to browse by folder, see live counts, or use saved views. Use **Shelves** for
   Favorites, Tags, Hidden, and Duplicates. **Continue watching** starts with the last played video.
-- Switch between **Grid** and **List**. Choose **Large**, **Balanced**, or **Compact** for the grid.
+- Switch between **Grid** and **List**. Open **View** to change thumbnail size.
 - Hover or focus a tile to favorite, mark seen, hide, or tag it. Check videos to use **Actions** in
   the library toolbar. After hiding videos, use **Undo** there to restore them.
 - Turn on thumbnail blur with **Privacy**. Press `` ` `` to cover Archive, pause playback, and exit
@@ -45,6 +45,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
 - `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
+  While the scan runs, the same button shows its status and lets you stop it.
   With an external mount it scans only; restart that mount to see new uploads.
   If a managed refresh fails, Status reports that the scan is using cached listings.
 

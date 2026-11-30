@@ -10,7 +10,6 @@
   const facets = $('facets');
   const filtersBtn = $('btnFilters');
   const activeFilters = $('activeFilters');
-  const folderEl = $('folder');
   const resultInfo = $('resultInfo');
   const libState = $('libState');
   const qInput = $('q');
@@ -38,7 +37,9 @@
   const importFile = $('importFile');
   const viewGridBtn = $('btnViewGrid');
   const viewListBtn = $('btnViewList');
-  const densityEl = $('density');
+  const viewBtn = $('btnView');
+  const viewMenu = $('viewMenu');
+  const densityOptions = viewMenu.querySelectorAll('[data-density]');
   const blurEl = $('chkBlur');
   const scrubEl = $('chkScrub');
   const previewState = $('previewState');
@@ -486,7 +487,11 @@
       thumb.dataset.ext = video._ext.toUpperCase();
     }
     addBadge(thumb, 'dur', fmtDuration(video.durationSec));
-    if (paths.length > 1) addBadge(thumb, 'copies', '×' + paths.length);
+    const badges = document.createElement('div');
+    badges.className = 'vbadges';
+    if (video.height) addBadge(badges, 'res', video.height + 'p');
+    if (paths.length > 1) addBadge(badges, 'copies', '×' + paths.length);
+    if (badges.childElementCount) thumb.append(badges);
     attachScrub(thumb, video);
     syncProgress(thumb, video);
     const play = document.createElement('span');
@@ -514,7 +519,10 @@
     line1.textContent = video.folders[0] || 'Library';
     flags(line1, item);
 
-    body.append(name, line1);
+    const metadata = document.createElement('div');
+    metadata.className = 'vline vmeta';
+    metadata.textContent = [video.size == null ? '' : fmtSize(video.size), video._ext.toUpperCase()].filter(Boolean).join(' · ');
+    body.append(name, line1, metadata);
 
     if (item.tags && item.tags.length) {
       const tags = document.createElement('div');
@@ -998,17 +1006,6 @@
     return group.key === 'ext' ? value.toUpperCase() : value;
   }
 
-  function syncFolder(values) {
-    const active = selected.folder;
-    const label = active.size > 1 ? `${active.size} folders` : '';
-    const options = [new Option('All folders', '')];
-    if (label) options.push(new Option(label, '\0'));
-    for (const [value] of values) options.push(new Option(value, value));
-    folderEl.replaceChildren(...options);
-    folderEl.selectedIndex = active.size > 1 ? 1 :
-      Math.max(0, options.findIndex((option) => active.has(option.value)));
-  }
-
   function renderFilterChips() {
     activeFilters.replaceChildren();
     for (const group of GROUPS) {
@@ -1034,6 +1031,8 @@
   }
 
   function renderFacets() {
+    renderFilterChips();
+    if (facets.hidden) return;
     const sidebarTop = facets.scrollTop;
     const focus = document.activeElement;
     const previous = Array.from(facetList.children, (facet) => ({
@@ -1042,9 +1041,8 @@
       scrollTop: facet.lastElementChild.scrollTop,
     }));
     let nextFocus;
-    if (!facets.hidden) facetList.textContent = '';
+    facetList.textContent = '';
     for (const [i, group] of GROUPS.entries()) {
-      if (facets.hidden && group.key !== 'folder') continue;
       const oldFacet = previous[i];
       const restoreFocus = oldFacet?.focused;
       const counts = new Map();
@@ -1071,8 +1069,6 @@
         // Series stays count-first: singleton fallback values would otherwise bury real series.
         return group.sort === 'count' ? b[1] - a[1] || byName : byName;
       });
-      if (group.key === 'folder') syncFolder(values);
-      if (facets.hidden) continue;
 
       const details = document.createElement('details');
       details.className = 'facet';
@@ -1216,8 +1212,10 @@
     viewGridBtn.setAttribute('aria-pressed', view === 'grid' ? 'true' : 'false');
     viewListBtn.classList.toggle('active', view === 'list');
     viewListBtn.setAttribute('aria-pressed', view === 'list' ? 'true' : 'false');
-    densityEl.value = String(density);
-    densityEl.disabled = view === 'list';
+    viewBtn.disabled = view === 'list';
+    for (const option of densityOptions) {
+      option.setAttribute('aria-pressed', String(Number(option.dataset.density) === density));
+    }
     blurEl.setAttribute('aria-pressed', String(blur));
     blurEl.classList.toggle('active', blur);
     scrubEl.checked = hoverScrub;
@@ -1484,9 +1482,13 @@
     savePrefs({ view: 'list' });
   });
 
-  densityEl.addEventListener('change', () => {
-    density = Number(densityEl.value);
-    applyDensity();
+  viewMenu.addEventListener('click', (event) => {
+    const option = event.target.closest('[data-density]');
+    if (!option) return;
+    density = Number(option.dataset.density);
+    syncViewControls();
+    viewMenu.hidePopover();
+    viewBtn.focus({ preventScroll: true });
     savePrefs({ density });
   });
 
@@ -1525,13 +1527,6 @@
     filtersBtn.setAttribute('aria-expanded', String(!facets.hidden));
     renderFacets();
   });
-  folderEl.addEventListener('change', () => {
-    if (folderEl.value === '\0') return;
-    selected.folder.clear();
-    if (folderEl.value) selected.folder.add(folderEl.value);
-    apply({ push: true });
-  });
-
   window.addEventListener('archive:status', (e) => {
     const s = e.detail || {};
     if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);

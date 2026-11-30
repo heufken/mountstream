@@ -6,10 +6,10 @@
   const chip = $('chip');
   const logEl = $('log');
   const overlay = $('overlay');
-  const stopBtn = $('btnStopScan');
   const rescanBtn = $('btnRescan');
-  const scanNotice = $('scanNotice');
   const scanLabel = $('scanLabel');
+  const scanStop = $('scanStop');
+  const scanAnnouncement = $('scanAnnouncement');
   const coverEl = $('privacyCover');
 
   let es = null;
@@ -18,8 +18,13 @@
   let lastSeq = 0;
   let privacy = { coverKey: 'Backquote', blurThumbsByDefault: false };
   let quitErrorPending = false;
-  let stopPending = false;
-  let rescanPending = false;
+  let scanState = '';
+  let scanRequest = '';
+  let scanFeedback = '';
+  let scanFeedbackTimer;
+  const SCAN_RESULTS = {
+    cancelled: 'Scan stopped', interrupted: 'Scan interrupted', stalled: 'Scan stalled', error: 'Scan failed',
+  };
 
   function setChip(kind, text) {
     chip.className = 'chip chip-' + kind;
@@ -73,10 +78,6 @@
 
   function chipFor(s) {
     if (s.mount && s.mount.state === 'error') return ['bad', 'Mount error'];
-    if (s.scan && s.scan.state === 'error') return ['bad', 'Scan error'];
-    if (s.scan && s.scan.state === 'stalled') return ['bad', 'Scan stalled'];
-    if (s.scan && s.scan.state === 'cancelled') return ['warn', 'Scan stopped'];
-    if (s.scan && s.scan.state === 'interrupted') return ['warn', 'Scan interrupted'];
     if (s.state && s.state.lastError) return ['bad', 'State not saved'];
     if (s.mount && s.mount.refreshWarning) return ['warn', 'Using cached directory list'];
     const m = s.mount ? s.mount.state : '';
@@ -89,22 +90,41 @@
     return ['ok', 'Connected'];
   }
 
-  function scanBusy(s) {
-    return !!s && (s.state === 'starting' || s.state === 'scanning' || s.state === 'stopping');
+  function scanning() {
+    return scanState === 'starting' || scanState === 'scanning';
+  }
+
+  function syncScanButton() {
+    const stopping = !stopped && (scanState === 'stopping' || scanRequest === 'stop');
+    const busy = !stopped && (scanning() || stopping);
+    const label = stopping ? 'Stopping…' : scanFeedback ||
+      (busy ? 'Scanning…' : scanRequest === 'start' ? 'Starting…' : 'Rescan');
+    if (scanLabel.textContent !== label) scanLabel.textContent = label;
+    const announcement = label === 'Rescan' ? (scanState === 'done' ? 'Scan complete' : '') : label;
+    if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
+    scanStop.hidden = !busy || stopping || !!scanRequest;
+    rescanBtn.title = scanStop.hidden ? 'Rescan library' : 'Stop scan';
+    rescanBtn.classList.toggle('scan-active', busy || !!scanRequest || !!scanFeedback);
+    rescanBtn.classList.toggle('scanning', busy && !stopping);
+    if (stopped || stopping || scanRequest) rescanBtn.setAttribute('aria-disabled', 'true');
+    else rescanBtn.removeAttribute('aria-disabled');
+  }
+
+  function showScanFeedback(text) {
+    clearTimeout(scanFeedbackTimer);
+    scanFeedback = text;
+    if (text) scanFeedbackTimer = setTimeout(() => {
+      scanFeedback = '';
+      syncScanButton();
+    }, 3500);
   }
 
   function renderScan(s = {}) {
-    const busy = scanBusy(s);
-    const stopping = s.state === 'stopping';
-    const label = stopping ? 'Stopping…' : 'Scanning…';
-    if (scanLabel.textContent !== label) scanLabel.textContent = label;
-    scanNotice.classList.toggle('scanning', busy && !stopping);
-    const focused = document.activeElement;
-    scanNotice.hidden = !busy;
-    rescanBtn.hidden = busy;
-    if (!busy && scanNotice.contains(focused)) rescanBtn.focus({ preventScroll: true });
-    if (busy && focused === rescanBtn && !stopping) stopBtn.focus({ preventScroll: true });
-    stopBtn.disabled = stopping || stopPending;
+    if (s.state !== scanState) {
+      scanState = s.state;
+      showScanFeedback(SCAN_RESULTS[scanState] || '');
+    }
+    syncScanButton();
     renderKV($('kv-scan'), scanRows(s));
   }
 
@@ -168,6 +188,8 @@
   function stopWith(title, text, chipText) {
     stopped = true;
     if (es) es.close();
+    showScanFeedback('');
+    syncScanButton();
     setChip('bad', chipText);
     showOverlay(title, text);
   }
@@ -241,34 +263,23 @@
     fetch('/api/ping', { method: 'POST', headers: { 'X-Archive': '1' } }).catch(() => { /* handled by diagnose() */ });
   }, 10000);
 
-  stopBtn.addEventListener('click', async () => {
-    stopPending = true;
-    stopBtn.disabled = true;
-    try {
-      const r = await fetch('/api/scan/cancel', { method: 'POST', headers: { 'X-Archive': '1' } });
-      if (r.status === 409) setChip('warn', 'No scan running');
-      else if (!r.ok) setChip('bad', 'Cancel failed');
-    } catch (_) {
-      setChip('bad', 'Cancel failed');
-    } finally {
-      stopPending = false;
-      stopBtn.disabled = scanLabel.textContent === 'Stopping…';
-    }
-  });
-
   rescanBtn.addEventListener('click', async () => {
-    if (rescanPending) return;
-    rescanPending = true;
-    rescanBtn.setAttribute('aria-disabled', 'true');
+    if (rescanBtn.hasAttribute('aria-disabled')) return;
+    const stop = scanning();
+    scanRequest = stop ? 'stop' : 'start';
+    showScanFeedback('');
+    syncScanButton();
+    const error = stop ? 'Could not stop scan' : 'Rescan failed';
     try {
-      const r = await fetch('/api/rescan', { method: 'POST', headers: { 'X-Archive': '1' } });
-      if (r.status === 409) setChip('warn', 'Scan already running');
-      else if (!r.ok) setChip('bad', 'Rescan failed');
+      const r = await fetch(stop ? '/api/scan/cancel' : '/api/rescan', {
+        method: 'POST', headers: { 'X-Archive': '1' },
+      });
+      if (!r.ok && r.status !== 409) showScanFeedback(error);
     } catch (_) {
-      setChip('bad', 'Rescan failed');
+      showScanFeedback(error);
     } finally {
-      rescanPending = false;
-      rescanBtn.removeAttribute('aria-disabled');
+      scanRequest = '';
+      syncScanButton();
     }
   });
 

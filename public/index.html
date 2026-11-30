@@ -24,12 +24,12 @@
         <span id="chip" class="chip chip-wait" role="status">Connecting...</span>
         <button id="chkBlur" class="btn btn-toggle" type="button" aria-pressed="false"
           aria-label="Privacy: blur thumbnails" title="Blur thumbnails. Press ` to cover Archive."><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"/></svg><span>Privacy</span></button>
-        <button id="btnStatus" class="btn" type="button" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg>Status</button>
-        <button id="btnRescan" class="btn icon-btn" type="button" aria-label="Rescan" title="Rescan library"><svg class="icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg></button>
-        <div id="scanNotice" class="scan-notice" hidden>
-          <span class="scan-dot" aria-hidden="true"></span><span id="scanLabel" role="status">Scanning…</span>
-          <button id="btnStopScan" class="btn btn-small" type="button" aria-label="Stop scan">Stop</button>
-        </div>
+        <button id="btnStatus" class="btn icon-btn" type="button" title="Status" aria-label="Status" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg></button>
+        <button id="btnRescan" class="btn" type="button" title="Rescan library">
+          <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
+          <span id="scanLabel">Rescan</span><span id="scanStop" class="scan-stop" hidden>Stop</span>
+        </button>
+        <span id="scanAnnouncement" class="sr-only" role="status"></span>
         <button id="btnQuit" class="btn btn-danger icon-btn" type="button" aria-label="Quit Archive" title="Quit Archive"><svg class="icon" aria-hidden="true"><use href="/icons.svg#quit"/></svg></button>
       </div>
     </div>
@@ -50,8 +50,6 @@
         </div>
       </div>
       <div class="library-tools">
-        <select id="folder" class="select" aria-label="Folder"><option value="">All folders</option></select>
-        <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters</button>
         <select id="sort" class="select" aria-label="Sort videos">
           <option value="path">File order</option>
           <option value="newest">Newest</option>
@@ -68,14 +66,16 @@
           <button id="btnViewGrid" class="btn" type="button" aria-pressed="true">Grid</button>
           <button id="btnViewList" class="btn" type="button" aria-pressed="false">List</button>
         </div>
-        <select id="density" class="select" aria-label="Thumbnail size">
-          <option value="20">Large</option>
-          <option value="40" selected>Balanced</option>
-          <option value="65">Compact</option>
-        </select>
+        <button id="btnView" class="btn menu-trigger" type="button" popovertarget="viewMenu" aria-label="View" title="Thumbnail size">View<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+        <div id="viewMenu" class="pop-menu" popover aria-label="Thumbnail size">
+          <button class="option" type="button" data-density="20" aria-pressed="false">Large</button>
+          <button class="option" type="button" data-density="40" aria-pressed="true">Balanced</button>
+          <button class="option" type="button" data-density="65" aria-pressed="false">Compact</button>
+        </div>
       </div>
     </div>
     <div class="libinfo">
+      <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters</button>
       <span id="resultInfo" role="status">Loading library...</span>
       <div id="activeFilters" class="active-filters" aria-label="Active filters"></div>
       <div id="bulkBar" class="bulkbar" hidden>
