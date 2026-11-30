@@ -40,7 +40,7 @@
   let queue = [];
   let index = -1;
   let current = null;
-  let copyIndex = -1;
+  let copy = '';
   let item = null;
   let stateItems = Object.create(null);
   let prefs = {};
@@ -75,7 +75,8 @@
 
   function extOf(video) {
     const paths = Array.isArray(video.paths) ? video.paths : [];
-    const ext = video._ext || (paths[0] && paths[0].ext) || '';
+    const ext = (copy && paths.find((entry) => entry.rel === copy)?.ext) ||
+      video._ext || (paths[0] && paths[0].ext) || '';
     if (ext) return String(ext).toLowerCase();
     const m = /\.([a-z0-9]+)$/i.exec(String(video.name || ''));
     return m ? m[1].toLowerCase() : '';
@@ -459,9 +460,10 @@
     video.pause();
     video.removeAttribute('src');
     video.load();
+    const query = copy ? 'copy=' + encodeURIComponent(copy) : '';
     const src = isRemux
-      ? '/remux/' + current.id + '?start=' + baseOffset + (copyIndex >= 0 ? '&p=' + copyIndex : '')
-      : '/media/' + current.id + (copyIndex >= 0 ? '?p=' + copyIndex : '');
+      ? '/remux/' + current.id + '?start=' + baseOffset + (query ? '&' + query : '')
+      : '/media/' + current.id + (query ? '?' + query : '');
     video.src = src;
     video.load();
     if (autoplay && !document.body.classList.contains('privacy-on')) {
@@ -505,7 +507,7 @@
     const next = index + delta;
     if (next < 0 || next >= queue.length) return;
     index = next;
-    copyIndex = -1;
+    copy = '';
     loadCurrent();
   }
 
@@ -709,7 +711,7 @@
 
   async function post(path) {
     setNote('');
-    if (copyIndex >= 0) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'p=' + copyIndex;
+    if (copy) path += '?copy=' + encodeURIComponent(copy);
     try {
       const res = await fetch(path, { method: 'POST', headers: { 'X-Archive': '1' } });
       if (res.ok) {
@@ -733,7 +735,7 @@
     queue = Array.isArray(list) ? list.filter((v) => v && v.id).slice() : [];
     index = queue.findIndex((v) => v.id === id);
     if (index < 0) return;
-    copyIndex = opts && Number.isInteger(opts.copyIndex) ? opts.copyIndex : -1;
+    copy = typeof opts?.copy === 'string' ? opts.copy : '';
     lastFocus = document.activeElement;
     lastFocusId = id;
     root.classList.remove('pip-min');
@@ -764,7 +766,7 @@
       setMediaState('none');
     }
     current = null;
-    copyIndex = -1;
+    copy = '';
     restoreLibraryFocus();
   }
 

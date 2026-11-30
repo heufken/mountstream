@@ -838,16 +838,21 @@
       const actions = document.createElement('div');
       actions.className = 'copy-actions';
 
+      const copyQuery = '?copy=' + encodeURIComponent(entry.rel);
       const play = copyButton('Play', 'Play this copy');
       play.addEventListener('click', () => {
+        if (!visible.some((v) => v.id === video.id)) {
+          copiesNote.textContent = 'This video is no longer in these results. Close Copies and try again.';
+          return;
+        }
         if (typeof copiesDialog.close === 'function') copiesDialog.close();
         else copiesDialog.removeAttribute('open');
-        if (window.ArchivePlayer) window.ArchivePlayer.open(video.id, visible, { copyIndex: index });
+        if (window.ArchivePlayer) window.ArchivePlayer.open(video.id, visible, { copy: entry.rel });
       });
       const reveal = copyButton('Reveal', 'Show this copy in Explorer');
-      reveal.addEventListener('click', () => copyAction('/api/reveal/' + video.id + '?p=' + index));
+      reveal.addEventListener('click', () => copyAction('/api/reveal/' + video.id + copyQuery));
       const vlc = copyButton('VLC', 'Open this copy in VLC');
-      vlc.addEventListener('click', () => copyAction('/api/vlc/' + video.id + '?p=' + index));
+      vlc.addEventListener('click', () => copyAction('/api/vlc/' + video.id + copyQuery));
 
       actions.append(play, reveal, vlc);
       row.append(pathEl, meta, actions);

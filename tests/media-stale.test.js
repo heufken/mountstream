@@ -35,11 +35,12 @@ test('stale copies are skipped and unavailable media and previews ask for a resc
 
   fs.writeFileSync(first, 'b');
   fs.utimesSync(first, secondTime, secondTime);
-  assert.equal((await media.resolvePath(video, 0)).file, second, 'skip a same-size copy with a changed mtime');
+  assert.equal((await media.resolvePath(video)).file, second, 'skip a same-size copy with a changed mtime');
+  assert.equal(await media.resolvePath(video, 'first.mp4'), null, 'do not fall back from an explicitly selected stale copy');
 
   fs.writeFileSync(second, 'bb');
   fs.utimesSync(second, secondTime, secondTime);
-  assert.equal(await media.resolvePath(video, 1), null, 'reject a changed size even with the same mtime');
+  assert.equal(await media.resolvePath(video, 'second.mp4'), null, 'reject a changed size even with the same mtime');
 
   let status;
   let body;

@@ -34,7 +34,7 @@ test('a stalled preferred copy times out and falls back without blocking JavaScr
     return file === fallback ? original(file) : new Promise((_, reject) => { failStalled = reject; });
   });
 
-  const result = media.resolvePath(video, 0);
+  const result = media.resolvePath(video);
   await setImmediate();
   assert.equal(lookups, 1);
   assert.equal((await result).file, fallback);

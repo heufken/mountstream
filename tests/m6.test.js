@@ -57,7 +57,7 @@ test('parseRange handles open, suffix, clamped and invalid ranges', () => {
   assert.deepEqual(media.parseRange('bytes=0-1,4-5', 1000), { invalid: true });
 });
 
-test('resolvePath uses library paths, explicit index and reachable copies', async (t) => {
+test('resolvePath falls back only without an explicit catalog path', async (t) => {
   const tmp = tempRoot();
   t.after(tmp.cleanup);
   const sourceRoot = path.join(tmp.dir, 'source');
@@ -65,6 +65,7 @@ test('resolvePath uses library paths, explicit index and reachable copies', asyn
 
   const good = path.join(sourceRoot, 'good.mp4');
   fs.writeFileSync(good, 'x');
+  fs.writeFileSync(path.join(sourceRoot, 'unindexed.mp4'), 'x');
   const stats = fs.statSync(good);
   const video = {
     id: ID,
@@ -75,15 +76,17 @@ test('resolvePath uses library paths, explicit index and reachable copies', asyn
     ],
   };
   media.init({ ...tmp.cfg, sourceRoot }, () => ({ videos: { [ID]: video } }));
-  assert.equal((await media.resolvePath(video, -1)).file, good);
-  assert.equal((await media.resolvePath(video, 1)).file, good);
-  assert.equal((await media.resolvePath(video, 0)).file, good, 'falls back to the next copy');
-  assert.equal(await media.resolvePath({ id: ID, paths: [] }, -1), null);
+  assert.equal((await media.resolvePath(video)).file, good);
+  assert.equal((await media.resolvePath(video, 'good.mp4')).file, good);
+  assert.equal(await media.resolvePath(video, 'missing.mp4'), null, 'do not fall back from an unreachable copy');
+  assert.equal(await media.resolvePath(video, 'unindexed.mp4'), null, 'do not resolve a path outside the roster');
+  assert.equal(await media.resolvePath({ id: ID, paths: [] }), null);
 
   const outside = path.join(tmp.dir, 'outside.mp4');
   fs.writeFileSync(outside, 'x');
-  const evil = { id: ID, paths: [{ rel: '..' + path.sep + 'outside.mp4', ext: 'mp4' }] };
-  assert.equal(await media.resolvePath(evil, -1), null);
+  const evil = { ...video, paths: videoFor(tmp.dir, 'outside.mp4', 'mp4').paths };
+  evil.paths[0].rel = '..' + path.sep + evil.paths[0].rel;
+  assert.equal(await media.resolvePath(evil), null);
 });
 
 test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {
@@ -122,6 +125,35 @@ test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {
   assert.equal(head.headers.get('content-length'), '1000');
 });
 
+test('media selects an encoded copy across catalog reordering and rejects a removed row', async (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  const copy = path.join('copies', 'clip + & %.mp4');
+  fs.mkdirSync(path.join(tmp.dir, 'copies'));
+  fs.writeFileSync(path.join(tmp.dir, copy), 'picked');
+  fs.writeFileSync(path.join(tmp.dir, 'other.mp4'), 'second');
+  const video = videoFor(tmp.dir, copy, 'mp4');
+  video.paths.push(...videoFor(tmp.dir, 'other.mp4', 'mp4').paths);
+
+  const srv = await httpServer((req, res, url) => media.serve(req, res, url, ID));
+  t.after(() => srv.close());
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+  const url = srv.base + '/media/' + ID + '?copy=' + encodeURIComponent(copy);
+
+  video.paths.reverse();
+  const selected = await fetch(url);
+  assert.equal(selected.status, 200);
+  assert.equal(await selected.text(), 'picked');
+
+  video.paths.pop();
+  const removed = await fetch(url);
+  assert.equal(removed.status, 404);
+  assert.match((await removed.json()).error, /Rescan/);
+  const defaultCopy = await fetch(srv.base + '/media/' + ID);
+  assert.equal(defaultCopy.status, 200);
+  assert.equal(await defaultCopy.text(), 'second');
+});
+
 test('remuxArgs copies video and encodes audio to AAC', () => {
   const args = media.remuxArgs({}, 'X:\\a.ts', 42);
   const line = args.join(' ');
@@ -156,10 +188,14 @@ test('remux streams fragmented MP4 from a .ts file', async (t) => {
   t.after(() => { media.stop(); return srv.close(); });
   media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
 
-  const res = await fetch(srv.base + '/remux/' + ID + '?start=0');
+  const res = await fetch(srv.base + '/remux/' + ID + '?start=0&copy=sample.ts');
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type') || '', /video\/mp4/);
   const out = Buffer.from(await res.arrayBuffer());
   assert.ok(out.length > 1000, 'expected a non-trivial MP4 stream');
   assert.equal(out.subarray(4, 8).toString('ascii'), 'ftyp');
+
+  const missing = await fetch(srv.base + '/remux/' + ID + '?start=0&copy=removed.ts');
+  assert.equal(missing.status, 404);
+  assert.match((await missing.json()).error, /Rescan/);
 });

@@ -46,7 +46,7 @@ test('preview frame count is clamped', () => {
   assert.equal(previews.framesFor({}), 6);
 });
 
-test('reveal and VLC resolve the requested copy index', async (t) => {
+test('reveal and VLC resolve the exact catalog copy', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('reveal/VLC are Windows-only');
     return;
@@ -86,16 +86,27 @@ test('reveal and VLC resolve the requested copy index', async (t) => {
     end() {},
   };
   const req = { method: 'POST' };
-  await media.reveal(req, res, new URL('http://127.0.0.1/api/reveal/' + ID + '?p=1'), ID);
+  const revealUrl = new URL('http://127.0.0.1/api/reveal/' + ID + '?copy=second.mp4');
+  const vlcUrl = new URL('http://127.0.0.1/api/vlc/' + ID + '?copy=first.mp4');
+  video.paths.reverse();
+  await media.reveal(req, res, revealUrl, ID);
   assert.equal(res.code, 202);
   assert.equal(calls[0].cmd, 'explorer.exe');
   assert.equal(calls[0].args[0], '/select,"' + second + '"');
   assert.equal(calls[0].options.windowsVerbatimArguments, true);
 
-  await media.openVlc(req, res, new URL('http://127.0.0.1/api/vlc/' + ID + '?p=0'), ID);
+  await media.openVlc(req, res, vlcUrl, ID);
   assert.equal(res.code, 202);
   assert.equal(calls[1].cmd, vlc);
   assert.deepEqual(calls[1].args, [first]);
+
+  video.paths.shift();
+  await media.reveal(req, res, revealUrl, ID);
+  assert.equal(res.code, 404);
+  vlcUrl.searchParams.set('copy', 'second.mp4');
+  await media.openVlc(req, res, vlcUrl, ID);
+  assert.equal(res.code, 404);
+  assert.equal(calls.length, 2);
 });
 
 test('generate writes a six-frame JPEG strip from the library path', async (t) => {
