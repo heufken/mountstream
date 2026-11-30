@@ -20,6 +20,7 @@
   const bulkUndoBtn = $('btnUndoHide');
   const bulkDismissBtn = $('btnDismissBulk');
   const bulkHideBtn = bulkBar.querySelector('[data-bulk="hide"]');
+  const bulkUnhideBtn = bulkBar.querySelector('[data-bulk="unhide"]');
   const bulkCount = $('bulkCount');
   const bulkTags = $('bulkTags');
   const savedList = $('savedList');
@@ -60,7 +61,7 @@
   const items = Object.create(null);
   const selectedIds = new Set();
   let undoHiddenIds = [];
-  let bulkHideBusy = false;
+  let hiddenBusy = false;
   let savedSearches = [];
   let tagTarget = null;
   let videos = [];
@@ -240,6 +241,7 @@
     btn.textContent = text;
     btn.title = label;
     btn.setAttribute('aria-label', label);
+    if (act === 'hide') btn.disabled = hiddenBusy;
     return btn;
   }
 
@@ -636,9 +638,13 @@
   }
 
   async function savePatches(patches, optimistic = true) {
-    if (!Object.keys(patches).length) return false;
-    if (optimistic) applyCurationPatches(patches);
+    const changes = Object.values(patches);
+    if (!changes.length) return false;
+    const changesHidden = changes.some((patch) => 'hidden' in patch);
+    if (changesHidden && hiddenBusy) return false;
+    if (changesHidden) setHiddenBusy(true);
     try {
+      if (optimistic) applyCurationPatches(patches);
       const res = await fetch('/api/state', {
         method: 'PATCH',
         headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
@@ -646,11 +652,11 @@
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       if (!optimistic) applyCurationPatches(patches);
-      if (undoHiddenIds.length) {
+      if (changesHidden && optimistic && undoHiddenIds.length) {
         const remaining = undoHiddenIds.filter((id) => !('hidden' in (patches[id] || {})));
         if (remaining.length !== undoHiddenIds.length) {
           undoHiddenIds = remaining;
-          if (!bulkHideBusy) showBulkNotice();
+          showBulkNotice();
         }
       }
       return true;
@@ -659,6 +665,8 @@
       apply({ write: false });
       curationInfo.textContent = 'Could not save curation state; reloaded from disk.';
       return false;
+    } finally {
+      if (changesHidden) setHiddenBusy(false);
     }
   }
 
@@ -867,24 +875,27 @@
     updateBulkBar();
   }
 
+  function setHiddenBusy(busy) {
+    hiddenBusy = busy;
+    bulkHideBtn.disabled = bulkUnhideBtn.disabled = bulkUndoBtn.disabled = bulkDismissBtn.disabled = busy;
+    for (const btn of grid.querySelectorAll('button[data-act="hide"]')) btn.disabled = busy;
+  }
+
   function showBulkNotice(message = '') {
     const count = undoHiddenIds.length;
     bulkMessage.textContent = message || (count ? count + (count === 1 ? ' video hidden.' : ' videos hidden.') : '');
     bulkNotice.hidden = !bulkMessage.textContent;
     bulkUndoBtn.hidden = !count;
-    bulkHideBtn.disabled = bulkUndoBtn.disabled = bulkDismissBtn.disabled = bulkHideBusy;
     updateBulkBar();
   }
 
   async function changeBulkHidden(ids, hidden, trigger) {
-    if (bulkHideBusy || !ids.length) return;
+    if (hiddenBusy || !ids.length) return;
     const restoreFocus = document.activeElement === trigger;
-    bulkHideBusy = true;
     showBulkNotice(hidden ? 'Hiding selected videos…' : 'Restoring hidden videos…');
     if (hidden) clearSelection();
     const saved = await savePatches(Object.fromEntries(ids.map((id) => [id, { hidden }])), false);
     if (saved) undoHiddenIds = hidden ? ids : [];
-    bulkHideBusy = false;
     showBulkNotice(saved
       ? (hidden ? '' : 'Restored ' + ids.length + (ids.length === 1 ? ' video.' : ' videos.'))
       : (hidden ? 'Could not hide the selected videos.' : 'Could not undo bulk Hide.'));
@@ -1415,6 +1426,7 @@
   grid.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]');
     if (btn) {
+      if (btn.disabled) return;
       const cardEl = btn.closest('.vcard, .vrow');
       if (!cardEl) return;
       const id = cardEl.dataset.id;
@@ -1463,7 +1475,7 @@
 
   bulkBar.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-bulk]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const ids = Array.from(selectedIds);
     if (!ids.length) return;
     const kind = btn.dataset.bulk;
@@ -1505,6 +1517,7 @@
   document.getElementById('btnClearSel').addEventListener('click', clearSelection);
   bulkUndoBtn.addEventListener('click', () => changeBulkHidden(undoHiddenIds, false, bulkUndoBtn));
   bulkDismissBtn.addEventListener('click', () => {
+    if (hiddenBusy) return;
     const restoreFocus = document.activeElement === bulkDismissBtn;
     undoHiddenIds = [];
     showBulkNotice();
