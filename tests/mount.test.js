@@ -82,7 +82,7 @@ test('legacy and invalid PID files do not trigger a process probe', async (t) =>
   }
 });
 
-test('a time-limited probe failure leaves an external drive alone', async (t) => {
+test('a time-limited probe failure preserves the record and leaves an external drive alone', async (t) => {
   const f = fixture(t, { probe: () => ({ error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }) });
   writeIdentity(f.pidFile);
   await f.start();
@@ -95,6 +95,18 @@ test('a time-limited probe failure leaves an external drive alone', async (t) =>
   assert.equal(options.env.ARCHIVE_MOUNT_PID, String(IDENTITY.pid));
   assert.equal(options.env.ARCHIVE_MOUNT_FILETIME, IDENTITY.filetime);
   assert.equal(options.env.ARCHIVE_MOUNT_EXE, IDENTITY.executable);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
+});
+
+test('an unverifiable previous mount blocks a new launch until a later start can check it', async (t) => {
+  const f = fixture(t, { drive: false, probe: () => ({ status: 1, stdout: '' }) });
+  writeIdentity(f.pidFile);
+  await f.start();
+  assert.equal(f.state.state, 'error');
+  assert.match(f.state.detail, /Cannot verify the previous rclone process/);
+  assert.equal(f.probes.length, 1);
+  assert.equal(f.launches.length, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
 });
 
 test('a new mount records the probed executable and exact Windows creation time', async (t) => {
@@ -114,6 +126,21 @@ test('a new mount records the probed executable and exact Windows creation time'
   assert.equal(options.env.ARCHIVE_MOUNT_PID, String(IDENTITY.pid));
   assert.equal(options.env.ARCHIVE_MOUNT_FILETIME, '');
   assert.equal(options.env.ARCHIVE_MOUNT_EXE, '');
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
+});
+
+test('a child error does not erase a PID record it did not write', async (t) => {
+  const c = Object.assign(new EventEmitter(), { stderr: new PassThrough() });
+  const f = fixture(t, {
+    drive: false,
+    spawn: () => {
+      writeIdentity(f.pidFile);
+      queueMicrotask(() => c.emit('error', new Error('spawn failed')));
+      return c;
+    },
+  });
+  await f.start();
+  assert.equal(f.state.state, 'error');
   assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
 });
 
@@ -178,7 +205,7 @@ for (const [name, live, killed, survives] of [
     assert.equal(result?.status, live.executable ? 0 : 1, result?.stderr);
     assert.equal(fs.existsSync(marker), killed);
     assert.equal(f.state.state, survives ? 'error' : 'external');
-    assert.equal(fs.existsSync(f.pidFile), survives);
+    assert.equal(fs.existsSync(f.pidFile), survives || !live.executable);
   });
 }
 
