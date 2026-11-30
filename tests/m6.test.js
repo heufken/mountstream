@@ -56,8 +56,10 @@ test('parseRange handles open, suffix, clamped and invalid ranges', () => {
 test('resolvePath uses library paths, explicit index and reachable copies', (t) => {
   const tmp = tempRoot();
   t.after(tmp.cleanup);
+  const sourceRoot = path.join(tmp.dir, 'source');
+  fs.mkdirSync(sourceRoot);
 
-  const good = path.join(tmp.dir, 'good.mp4');
+  const good = path.join(sourceRoot, 'good.mp4');
   fs.writeFileSync(good, 'x');
   const video = {
     id: ID,
@@ -66,15 +68,14 @@ test('resolvePath uses library paths, explicit index and reachable copies', (t) 
       { rel: 'good.mp4', ext: 'mp4' },
     ],
   };
-  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+  media.init({ ...tmp.cfg, sourceRoot }, () => ({ videos: { [ID]: video } }));
   assert.equal(media.resolvePath(video, -1).file, good);
   assert.equal(media.resolvePath(video, 1).file, good);
   assert.equal(media.resolvePath(video, 0).file, good, 'falls back to the next copy');
   assert.equal(media.resolvePath({ id: ID, paths: [] }, -1), null);
 
-  const outside = path.join(tmp.dir, '..', 'outside.mp4');
+  const outside = path.join(tmp.dir, 'outside.mp4');
   fs.writeFileSync(outside, 'x');
-  t.after(() => { try { fs.unlinkSync(outside); } catch (_) { /* ignore */ } });
   const evil = { id: ID, paths: [{ rel: '..' + path.sep + 'outside.mp4', ext: 'mp4' }] };
   assert.equal(media.resolvePath(evil, -1), null);
 });
