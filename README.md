@@ -124,7 +124,9 @@ Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,
 
 ```
 node server.js --doctor
-node --test tests/m4.test.js tests/m5.test.js tests/m6.test.js tests/m7.test.js tests/m8.test.js tests/scanner.test.js
+cd tests
+node --test
+cd ..
 ```
 
 Manual end-to-end list: `M8-TESTS.md`.
