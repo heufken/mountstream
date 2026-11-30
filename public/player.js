@@ -475,7 +475,8 @@
     const codec = [current.vcodec, current.acodec].filter(Boolean).join(' / ');
     const reason = (video.error && ERROR_TEXT[video.error.code]) || 'Playback failed.';
     msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
-      (paths.length > 1 ? ' Try another copy in VLC.' : '');
+      (paths.length > 1 ? ' Try another copy in VLC.' : '') +
+      ' If the file moved or changed, close the player and run Rescan.';
     msgActions.textContent = '';
     const vlc = button('Open in VLC', 'Open this file in VLC');
     vlc.addEventListener('click', () => post('/api/vlc/' + current.id));

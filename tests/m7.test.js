@@ -59,11 +59,13 @@ test('reveal and VLC resolve the requested copy index', async (t) => {
   const vlc = path.join(tmp.dir, 'vlc.exe');
   for (const file of [first, second, vlc]) fs.writeFileSync(file, 'x');
 
+  const firstStats = fs.statSync(first);
   const video = {
     id: ID,
+    size: firstStats.size,
     paths: [
-      { rel: 'first.mp4', ext: 'mp4' },
-      { rel: 'second.mp4', ext: 'mp4' },
+      { rel: 'first.mp4', ext: 'mp4', mtimeMs: Math.round(firstStats.mtimeMs) },
+      { rel: 'second.mp4', ext: 'mp4', mtimeMs: Math.round(fs.statSync(second).mtimeMs) },
     ],
   };
   const cfg = Object.assign({}, tmp.cfg, { vlcPath: vlc });
@@ -118,7 +120,11 @@ test('generate writes a six-frame JPEG strip from the library path', async (t) =
   ], { windowsHide: true });
   assert.equal(gen.status, 0, String(gen.stderr));
 
-  const video = { id: ID, name: 'sample', durationSec: 2, paths: [{ rel: 'sample.mp4', ext: 'mp4' }] };
+  const stats = fs.statSync(sample);
+  const video = {
+    id: ID, name: 'sample', durationSec: 2, size: stats.size,
+    paths: [{ rel: 'sample.mp4', ext: 'mp4', mtimeMs: Math.round(stats.mtimeMs) }],
+  };
   const library = () => ({ videos: { [ID]: video } });
   media.init(tmp.cfg, library);
   previews.init(tmp.cfg, library);

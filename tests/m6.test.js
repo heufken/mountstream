@@ -22,8 +22,12 @@ function tempRoot() {
   };
 }
 
-function videoFor(rel, ext, size) {
-  return { id: ID, name: 'sample', size: size || 0, durationSec: 2, paths: [{ rel, ext }] };
+function videoFor(root, rel, ext) {
+  const stats = fs.statSync(path.join(root, rel));
+  return {
+    id: ID, name: 'sample', size: stats.size, durationSec: 2,
+    paths: [{ rel, ext, mtimeMs: Math.round(stats.mtimeMs) }],
+  };
 }
 
 function httpServer(handler) {
@@ -61,11 +65,13 @@ test('resolvePath uses library paths, explicit index and reachable copies', asyn
 
   const good = path.join(sourceRoot, 'good.mp4');
   fs.writeFileSync(good, 'x');
+  const stats = fs.statSync(good);
   const video = {
     id: ID,
+    size: stats.size,
     paths: [
       { rel: 'missing.mp4', ext: 'mp4' },
-      { rel: 'good.mp4', ext: 'mp4' },
+      { rel: 'good.mp4', ext: 'mp4', mtimeMs: Math.round(stats.mtimeMs) },
     ],
   };
   media.init({ ...tmp.cfg, sourceRoot }, () => ({ videos: { [ID]: video } }));
@@ -87,7 +93,7 @@ test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {
   const body = Buffer.alloc(1000);
   for (let i = 0; i < body.length; i++) body[i] = i % 251;
   fs.writeFileSync(path.join(tmp.dir, 'clip.mp4'), body);
-  const video = videoFor('clip.mp4', 'mp4', body.length);
+  const video = videoFor(tmp.dir, 'clip.mp4', 'mp4');
 
   const srv = await httpServer((req, res, url) => media.serve(req, res, url, ID));
   t.after(() => srv.close());
@@ -145,7 +151,7 @@ test('remux streams fragmented MP4 from a .ts file', async (t) => {
   ], { windowsHide: true });
   assert.equal(gen.status, 0, String(gen.stderr));
 
-  const video = videoFor('sample.ts', 'ts', fs.statSync(sample).size);
+  const video = videoFor(tmp.dir, 'sample.ts', 'ts');
   const srv = await httpServer((req, res, url) => media.remux(req, res, url, ID));
   t.after(() => { media.stop(); return srv.close(); });
   media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
