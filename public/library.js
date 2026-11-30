@@ -1421,25 +1421,6 @@
     patchTop({ savedSearches });
   });
 
-  document.getElementById('btnExport').addEventListener('click', async () => {
-    try {
-      const res = await fetch('/api/state', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'archive-state-' + new Date().toISOString().slice(0, 10) + '.json';
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (_) {
-      curationInfo.textContent = 'Export failed.';
-    }
-  });
-
   document.getElementById('btnImport').addEventListener('click', () => importFile.click());
 
   importFile.addEventListener('change', async () => {

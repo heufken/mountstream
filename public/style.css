@@ -41,7 +41,7 @@ body {
 .chip-warn { color: var(--warn); }
 .chip-bad { color: var(--bad); }
 
-.btn { font: inherit; padding: 6px 12px; border-radius: var(--radius-sm); cursor: pointer;
+.btn { font: inherit; padding: 6px 12px; border-radius: var(--radius-sm); cursor: pointer; text-decoration: none;
   background: var(--panel); color: var(--fg); border: 1px solid var(--line);
   transition: border-color .15s, background .15s, color .15s; }
 .btn:hover { border-color: var(--line-2); background: var(--panel-2); }

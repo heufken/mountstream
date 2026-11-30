@@ -197,7 +197,7 @@
       setStopVisible(sc);
     });
     es.addEventListener('shutdown', () => {
-      stopWith('Archive stopped', 'You can close this window.', 'Stopped');
+      stopWith('Archive is shutting down', 'You can close this window.', 'Stopping...');
     });
     es.onerror = () => {
       if (stopped) return;
@@ -283,12 +283,41 @@
     }
   });
 
-  $('btnQuit').addEventListener('click', async () => {
-    if (!window.confirm('Quit Archive? The server and (later) the mount will stop.')) return;
-    try { await fetch('/api/shutdown', { method: 'POST', headers: { 'X-Archive': '1' } }); } catch (_) { /* ignore */ }
-    stopWith('Archive stopped', 'You can close this window.', 'Stopped');
-    try { window.close(); } catch (_) { /* ignore */ }
+  const quitBtn = $('btnQuit');
+  const quitDialog = $('quitDialog');
+  const retryQuit = $('btnRetryQuit');
+  const discardQuit = $('btnDiscardQuit');
+  const exportQuit = $('btnExportQuit');
+
+  async function requestQuit(discard = false) {
+    quitBtn.disabled = retryQuit.disabled = discardQuit.disabled = true;
+    try {
+      const res = await fetch('/api/shutdown' + (discard ? '?discard=1' : ''), {
+        method: 'POST', headers: { 'X-Archive': '1' },
+      });
+      if (res.ok) {
+        quitDialog.close();
+        stopWith('Archive is shutting down', 'You can close this window.', 'Stopping...');
+        window.close();
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      discardQuit.hidden = exportQuit.hidden = !(data && data.unsaved);
+      $('quitError').textContent = data && data.error ? data.error : 'Quit request failed (' + res.status + ').';
+    } catch (_) {
+      discardQuit.hidden = exportQuit.hidden = true;
+      $('quitError').textContent = 'Could not reach Archive to request shutdown.';
+    } finally {
+      quitBtn.disabled = retryQuit.disabled = discardQuit.disabled = false;
+    }
+    if (!quitDialog.open && !stopped) quitDialog.showModal();
+  }
+
+  quitBtn.addEventListener('click', () => {
+    if (window.confirm('Quit Archive? The server and managed mount will stop.')) requestQuit();
   });
+  retryQuit.addEventListener('click', () => requestQuit());
+  discardQuit.addEventListener('click', () => requestQuit(true));
 
   start();
 })();

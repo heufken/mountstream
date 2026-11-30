@@ -149,6 +149,7 @@ function readJsonBody(req) {
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (shuttingDown) return reject(httpError(503, 'Archive is shutting down'));
       if (tooBig) return reject(httpError(413, 'body too large'));
       if (!chunks.length) return resolve({});
       try {
@@ -164,6 +165,16 @@ function readJsonBody(req) {
 
 async function handleState(req, res, p) {
   const method = req.method;
+  if (shuttingDown && method !== 'GET' && method !== 'HEAD') {
+    return sendJson(res, 503, { error: 'Archive is shutting down' });
+  }
+
+  if (p === '/api/state/export') {
+    if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
+    const day = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Disposition', 'attachment; filename="archive-state-' + day + '.json"');
+    return sendJson(res, 200, store.get());
+  }
 
   if (p === '/api/state') {
     if (method === 'GET' || method === 'HEAD') return sendJson(res, 200, store.get());
@@ -427,8 +438,13 @@ function handleRequest(req, res) {
 
   if (p === '/api/shutdown') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
-    sendJson(res, 200, { ok: true });
-    setTimeout(() => shutdown('quit requested from the window'), 100);
+    store.flushSync();
+    const { dirty, lastError } = store.status();
+    if (dirty && url.searchParams.get('discard') !== '1') {
+      return sendJson(res, 409, { error: 'Curation was not saved: ' + lastError, unsaved: true });
+    }
+    sendJson(res, 202, { ok: true });
+    shutdown('quit requested from the window');
     return undefined;
   }
 
@@ -504,7 +520,7 @@ function startIdleWatch() {
   const t = setInterval(() => {
     if (shuttingDown) return;
     const now = Date.now();
-    if (sseClients.size > 0 || busy.size > 0) { lastSeen = now; return; }
+    if (sseClients.size > 0 || busy.size > 0 || store.status().dirty) { lastSeen = now; return; }
     if (now - lastSeen > cfg.graceSeconds * 1000) {
       shutdown('no window for ' + cfg.graceSeconds + ' s');
     }

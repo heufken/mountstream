@@ -108,6 +108,17 @@
     <form method="dialog"><button class="btn btn-small" type="submit">Done</button></form>
   </dialog>
 
+  <dialog id="quitDialog" class="tagdialog" aria-labelledby="quitTitle">
+    <h2 id="quitTitle">Could not quit Archive</h2>
+    <p id="quitError" role="status"></p>
+    <form method="dialog" class="tagform">
+      <button id="btnRetryQuit" class="btn btn-small" type="button">Retry</button>
+      <a id="btnExportQuit" class="btn btn-small" href="/api/state/export" hidden>Export state</a>
+      <button id="btnDiscardQuit" class="btn btn-small btn-danger" type="button" hidden>Quit without saving</button>
+      <button class="btn btn-small" type="submit" autofocus>Keep Archive open</button>
+    </form>
+  </dialog>
+
   <details id="statusPanel" class="status-panel">
     <summary>Status &amp; log</summary>
     <div class="wrap">
@@ -119,7 +130,7 @@
         <h2>Curation</h2>
         <p id="curationInfo" class="muted"></p>
         <p>
-          <button id="btnExport" class="btn btn-small" type="button">Export state</button>
+          <a id="btnExport" class="btn btn-small" href="/api/state/export">Export state</a>
           <button id="btnImport" class="btn btn-small" type="button">Import state</button>
           <input id="importFile" type="file" accept="application/json,.json" hidden>
         </p>

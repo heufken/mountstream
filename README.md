@@ -39,6 +39,8 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   Resume, queue, speed, volume, shortcuts, PiP (minimizes to the library while active),
   autoplay-next, Reveal, VLC.
 - `Status` shows mount, scan, previews, state-save health, and the live log.
+- If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
+  Closing the window leaves Archive running until pending edits are saved.
 - `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
   With an external mount it scans only; restart that mount to see new uploads.
   If a managed refresh fails, Status reports that the scan is using cached listings.
@@ -57,7 +59,7 @@ a MessageBox and append to `data\logs\launcher.log`.
 
 ## Upgrade
 
-1. Quit Archive (`Status` → `Quit`) and wait for the window to close.
+1. Press `Quit` and wait for the window to close.
 2. Copy `data\` somewhere safe. It contains `library.json`, `state.json`, backups,
    logs, and the launch key.
 3. Replace the program files: `server.js`, `lib\`, `public\`, `tests\`, `Archive.cs`,
@@ -131,7 +133,7 @@ Manual end-to-end list: `M8-TESTS.md`.
 6. Favorite, tag, and hide a video; quit; relaunch; the changes persist.
 7. `Rescan`: progress appears, Stop works, and an immediate second rescan performs no
    hash/ffprobe/ffmpeg work.
-8. Close the window. After `graceSeconds` the server exits; a managed mount unmounts and
+8. Close the window with no unsaved edits. After `graceSeconds` the server exits; a managed mount unmounts and
    no `rclone.exe` remains.
 9. Double-click `Archive.exe` while a window is open: it focuses the existing window
    instead of starting a second server.
