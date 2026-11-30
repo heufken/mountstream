@@ -68,7 +68,10 @@
   const expanded = Object.create(null);
   let renderPos = 0;
   let debounce = null;
-  let rescanPoll = null;
+  let libraryReady = false;
+  let libraryLoading = false;
+  let libraryRevision = -1;
+  let wantedLibraryRevision = 0;
 
   let prefs = {};
   let privacyDefaults = { blurThumbsByDefault: false };
@@ -1116,10 +1119,12 @@
 
   async function loadLibrary() {
     let res;
+    let data;
     try {
       res = await fetch('/api/library', { cache: 'no-store' });
+      if (res.ok) data = await res.json();
     } catch (_) {
-      resultInfo.textContent = 'Server not reachable.';
+      resultInfo.textContent = 'Could not load the library.';
       return;
     }
     if (res.status === 401) {
@@ -1135,12 +1140,26 @@
       return;
     }
 
-    const data = await res.json();
+    libraryRevision = data.revision;
     videos = (Array.isArray(data.videos) ? data.videos : []).map(prepare);
     updateDupCount();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
     libState.textContent = 'Library scanned ' + scanned + (data.scan && data.scan.state === 'scanning' ? ' · scanning' : '');
     apply({ write: false });
+  }
+
+  async function refreshLibrary() {
+    if (!libraryReady || libraryLoading || libraryRevision >= wantedLibraryRevision) return;
+    libraryLoading = true;
+    try {
+      let requested;
+      do {
+        requested = wantedLibraryRevision;
+        await loadLibrary();
+      } while (wantedLibraryRevision > requested && wantedLibraryRevision > libraryRevision);
+    } finally {
+      libraryLoading = false;
+    }
   }
 
   qInput.addEventListener('input', () => {
@@ -1249,37 +1268,8 @@
       if (Number(s.previews.frames) >= 2) previewFrames = Number(s.previews.frames);
       renderPreviewState(s.previews);
     }
-  });
-
-  function scanBusy(scan) {
-    return !!scan && (scan.state === 'starting' || scan.state === 'scanning' || scan.state === 'stopping');
-  }
-
-  document.getElementById('btnRescan').addEventListener('click', () => {
-    if (rescanPoll) return;
-    let seenBusy = false;
-    let polls = 0;
-    rescanPoll = setInterval(async () => {
-      polls++;
-      try {
-        const res = await fetch('/api/status', { cache: 'no-store' });
-        if (res.status === 401) {
-          clearInterval(rescanPoll);
-          rescanPoll = null;
-          return;
-        }
-        if (!res.ok) return;
-        const status = await res.json();
-        if (scanBusy(status.scan)) {
-          seenBusy = true;
-          return;
-        }
-        if (!seenBusy && polls < 2) return;
-        clearInterval(rescanPoll);
-        rescanPoll = null;
-        loadLibrary();
-      } catch (_) { /* keep polling while the server restarts */ }
-    }, 1000);
+    wantedLibraryRevision = Math.max(wantedLibraryRevision, s.libraryRevision || 0);
+    refreshLibrary();
   });
 
   document.getElementById('btnClearFilters').addEventListener('click', () => {
@@ -1501,6 +1491,7 @@
     applyPrefs();
     syncControls();
     renderPreviewState(previewsInfo);
-    await loadLibrary();
+    libraryReady = true;
+    await refreshLibrary();
   })();
 })();

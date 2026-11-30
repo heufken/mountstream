@@ -124,7 +124,8 @@ Manual end-to-end list: `M8-TESTS.md`.
 1. Reboot, or make sure no `node.exe`, `rclone.exe`, or `X:` mount is left over.
 2. Double-click `Archive.exe` once. One window opens; the chip goes Mounting → Mounted.
 3. `Status` shows build `0.8.4-m8`, a live log, and no unexpected error.
-4. The library count matches the files on `X:`; search returns results in well under a second.
+4. The library count updates when the startup scan finishes, without pressing `Rescan`.
+   Search returns results in well under a second.
 5. Play an MP4 and a `.ts`; seek both; close and reopen to check resume and seen.
 6. Favorite, tag, and hide a video; quit; relaunch; the changes persist.
 7. `Rescan`: progress appears, Stop works, and an immediate second rescan performs no

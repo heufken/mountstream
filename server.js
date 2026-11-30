@@ -22,6 +22,7 @@ const args = process.argv.slice(2);
 let cfg = null;
 let httpServer = null;
 let shuttingDown = false;
+let libraryRevision = 0;
 
 const startedAt = Date.now();
 let lastSeen = Date.now();   // grace-period baseline: last moment a window was known to exist
@@ -83,6 +84,7 @@ function statusSnapshot() {
     busy: Array.from(busy.values()),
     mount: state.mount,
     scan: state.scan,
+    libraryRevision,
     previews: previews.status(),
     state: store.status(),
     privacy: cfg ? cfg.privacy : null,
@@ -356,6 +358,7 @@ function handleRequest(req, res) {
   if (p === '/api/library') {
     if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
     const lib = scanner.compact();
+    lib.revision = libraryRevision;
     lib.videos = facets.decorate(cfg, lib.videos);
     return sendJson(res, 200, lib);
   }
@@ -537,7 +540,10 @@ function main() {
   onShutdown(() => mount.stop('server shutdown'));
   scanner.init(cfg, state.scan, {
     beginBusy,
-    onStatus: () => broadcast('status', statusSnapshot()),
+    onStatus: () => {
+      if (['done', 'error', 'cancelled', 'stalled', 'interrupted'].includes(state.scan.state)) libraryRevision++;
+      broadcast('status', statusSnapshot());
+    },
     onProgress: (progress) => broadcast('scan', progress),
   });
   onShutdown(() => scanner.stop('server shutdown'));
