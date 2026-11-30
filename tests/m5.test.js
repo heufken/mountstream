@@ -38,6 +38,23 @@ test('fav, seen, tags and prefs persist across reload', (t) => {
   assert.equal(state.prefs.density, 2);
 });
 
+test('complete saved views survive import and reload beside legacy queries', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  const savedSearches = [
+    { name: 'Old search', q: 'is:fav' },
+    { name: 'Full view', q: 'demo', viewHash: 'q=demo&sort=shuffle&view=grid&seed=41&dup=1&folder=Sub+folder' },
+  ];
+  store.patch({ savedSearches });
+  store.replace(store.get());
+  store.flushSync();
+  store.init(tmp.cfg);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+  assert.throws(() => store.patch({ savedSearches: [{ ...savedSearches[1], viewHash: 42 }] }), /viewHash/);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+});
+
 test('false patches clear fields and empty items disappear', (t) => {
   const tmp = tempCfg();
   t.after(tmp.cleanup);

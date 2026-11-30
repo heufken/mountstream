@@ -676,12 +676,16 @@
       name.type = 'button';
       name.className = 'saved-name';
       name.textContent = entry.name;
-      name.title = entry.q || '(all videos)';
+      name.title = entry.q || (entry.viewHash === undefined ? '(all videos)' : 'Restore saved view');
       name.addEventListener('click', () => {
-        q = entry.q;
-        qInput.value = q;
-        clearTimeout(debounce);
-        apply({ push: true });
+        if (entry.viewHash !== undefined) {
+          restoreView(new URLSearchParams(entry.viewHash), { push: true });
+        } else {
+          q = entry.q;
+          qInput.value = q;
+          clearTimeout(debounce);
+          apply({ push: true });
+        }
       });
       const del = document.createElement('button');
       del.type = 'button';
@@ -1088,27 +1092,30 @@
     } catch (_) { /* the toggle still works locally */ }
   }
 
-  function writeHash(mode) {
+  function viewParams() {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (sort !== 'path') params.set('sort', sort);
     if (pathMode) params.set('path', '1');
     if (dupOnly) params.set('dup', '1');
     if (hiddenOnly) params.set('hidden', '1');
-    if (view === 'list') params.set('view', 'list');
+    params.set('view', view);
     if (sort === 'shuffle') params.set('seed', String(seed));
     for (const group of GROUPS) {
       for (const value of selected[group.key]) params.append(group.key, value);
     }
-    const hash = '#' + params.toString();
+    return params;
+  }
+
+  function writeHash(mode) {
+    const hash = '#' + viewParams().toString();
     if (location.hash === hash) return;
     const url = location.pathname + location.search + hash;
     if (mode === 'push') history.pushState(null, '', url);
     else history.replaceState(null, '', url);
   }
 
-  function readHash() {
-    const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  function readHash(params = new URLSearchParams(location.hash.slice(1))) {
     q = params.get('q') || '';
     sort = params.get('sort') || 'path';
     if (!SORTS.has(sort)) sort = 'path';
@@ -1119,7 +1126,7 @@
     viewFromHash = hashView === 'grid' || hashView === 'list';
     view = viewFromHash ? hashView : (prefs.view === 'list' ? 'list' : 'grid');
     const parsedSeed = parseInt(params.get('seed'), 10);
-    seed = Number.isInteger(parsedSeed) && parsedSeed > 0 ? parsedSeed : randomSeed();
+    seed = Number.isInteger(parsedSeed) && parsedSeed >= 0 ? parsedSeed : randomSeed();
     selected = emptySelected();
     for (const group of GROUPS) {
       for (const value of params.getAll(group.key)) {
@@ -1157,13 +1164,18 @@
     if (options.write !== false) writeHash(options.push ? 'push' : 'replace');
   }
 
-  function applyFromHash() {
-    readHash();
+  function restoreView(params, options) {
+    readHash(params);
+    clearTimeout(debounce);
     syncControls();
     syncViewControls();
     syncDupButton();
     syncHiddenButton();
-    apply({ write: false });
+    apply(options);
+  }
+
+  function applyFromHash() {
+    restoreView(undefined, { write: false });
   }
 
   async function loadLibrary() {
@@ -1462,14 +1474,23 @@
   tagDialog.addEventListener('close', () => { tagTarget = null; });
 
   document.getElementById('btnSaveSearch').addEventListener('click', () => {
-    const name = window.prompt('Name for this saved search:', q.trim() || 'All videos');
+    const name = window.prompt('Name for this saved view:', q.trim() || 'Library view');
     if (!name) return;
-    const clean = name.trim();
+    const clean = name.trim().slice(0, 80);
     if (!clean) return;
-    const index = savedSearches.findIndex((entry) => entry.name.toLowerCase() === clean.toLowerCase());
-    if (index >= 0) savedSearches[index] = { name: clean, q };
-    else savedSearches.push({ name: clean, q });
-    savedSearches = savedSearches.slice(0, 100);
+    const viewHash = viewParams().toString();
+    if (viewHash.length > 32768) {
+      window.alert('This view is too large to save. Remove some filters and try again.');
+      return;
+    }
+    const entry = { name: clean, q, viewHash };
+    const index = savedSearches.findIndex((saved) => saved.name.toLowerCase() === clean.toLowerCase());
+    if (index >= 0) savedSearches[index] = entry;
+    else if (savedSearches.length < 100) savedSearches.push(entry);
+    else {
+      window.alert('Remove a saved search before saving another view.');
+      return;
+    }
     renderSavedSearches();
     patchTop({ savedSearches });
   });
@@ -1524,6 +1545,7 @@
     await Promise.all([loadState(), loadStatus()]);
     applyPrefs();
     syncControls();
+    writeHash('replace');
     renderPreviewState(previewsInfo);
     libraryReady = true;
     await refreshLibrary();
