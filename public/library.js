@@ -56,6 +56,7 @@
   let tagTarget = null;
   let videos = [];
   let visible = [];
+  let queryMatches = [];
   let parsed = { terms: [] };
   let q = '';
   let sort = 'path';
@@ -166,10 +167,7 @@
     }
   }
 
-  function passes(video, query, skipKey) {
-    if (hiddenOnly && !(items[video.id] && items[video.id].hidden)) return false;
-    if (!S.match(video, query, { pathMode, items, showHidden: hiddenOnly }).ok) return false;
-    if (dupOnly && (!Array.isArray(video.paths) || video.paths.length < 2)) return false;
+  function passesFacets(video, skipKey) {
     for (const group of GROUPS) {
       if (group.key === skipKey) continue;
       const set = selected[group.key];
@@ -367,8 +365,7 @@
     nameWrap.className = 'vrow-name';
     const title = document.createElement('div');
     title.className = 'vrow-title';
-    const result = S.match(video, parsed, { pathMode, items });
-    for (const part of S.segments(video.name || '', result.ranges)) {
+    for (const part of S.segments(video.name || '', S.highlightRanges(video, parsed))) {
       if (part.mark) {
         const mark = document.createElement('mark');
         mark.textContent = part.text;
@@ -490,8 +487,7 @@
 
     const name = document.createElement('div');
     name.className = 'vname';
-    const result = S.match(video, parsed, { pathMode, items });
-    for (const part of S.segments(video.name || '', result.ranges)) {
+    for (const part of S.segments(video.name || '', S.highlightRanges(video, parsed))) {
       if (part.mark) {
         const mark = document.createElement('mark');
         mark.textContent = part.text;
@@ -889,8 +885,8 @@
     facetList.textContent = '';
     for (const group of GROUPS) {
       const counts = new Map();
-      for (const video of videos) {
-        if (!passes(video, parsed, group.key)) continue;
+      for (const video of queryMatches) {
+        if (!passesFacets(video, group.key)) continue;
         const value = valueOf(video, group.key);
         if (!value) continue;
         counts.set(value, (counts.get(value) || 0) + 1);
@@ -1113,10 +1109,12 @@
     const options = opts || {};
     const started = performance.now();
     parsed = S.parse(q);
-    const list = [];
-    for (const video of videos) {
-      if (passes(video, parsed, null)) list.push(video);
-    }
+    const search = { pathMode, items, showHidden: hiddenOnly };
+    queryMatches = videos.filter((video) =>
+      (!hiddenOnly || items[video.id]?.hidden) &&
+      (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
+      S.matches(video, parsed, search));
+    const list = queryMatches.filter((video) => passesFacets(video, null));
     sortList(list);
     visible = list;
     renderGrid();

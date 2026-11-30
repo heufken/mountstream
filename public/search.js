@@ -61,21 +61,21 @@
     for (const token of tokenize(query)) {
       const m = FIELD_RE.exec(token.value);
       if (!m) {
-        terms.push({ kind: token.hadQuote ? 'phrase' : 'text', value: token.value, neg: token.neg });
+        terms.push({ kind: token.hadQuote ? 'phrase' : 'text', value: token.value.toLowerCase(), neg: token.neg });
         continue;
       }
 
       const field = m[1].toLowerCase();
       const raw = m[2];
       if (!raw) {
-        terms.push({ kind: 'text', value: token.value, neg: token.neg });
+        terms.push({ kind: 'text', value: token.value.toLowerCase(), neg: token.neg });
         continue;
       }
 
       if (field === 'size' || field === 'dur') {
         const cmp = parseCmp(raw, field === 'size' ? SIZE_UNITS : DUR_UNITS);
         if (!cmp) {
-          terms.push({ kind: 'text', value: token.value, neg: token.neg });
+          terms.push({ kind: 'text', value: token.value.toLowerCase(), neg: token.neg });
           continue;
         }
         terms.push({ kind: 'field', field, op: cmp.op, n: cmp.n, neg: token.neg, raw: token.value });
@@ -96,7 +96,8 @@
 
       terms.push({ kind: 'field', field, value: raw.trim().toLowerCase(), neg: token.neg, raw: token.value });
     }
-    return { terms };
+    const wantsHidden = terms.some((term) => term.field === 'is' && !term.neg && term.values.includes('hidden'));
+    return { terms, wantsHidden };
   }
 
   function cmpNum(value, term) {
@@ -170,40 +171,39 @@
     return out;
   }
 
-  function match(video, parsed, opts) {
-    const options = opts || {};
-    const pathMode = !!options.pathMode;
-    const showHidden = !!options.showHidden;
-    const items = options.items || {};
-    const item = items[video.id] || EMPTY_ITEM;
-    const name = video._name != null ? video._name : String(video.name || '').toLowerCase();
-    const relPath = video._path != null
-      ? video._path
-      : (video.paths || []).map((p) => String(p.rel || '')).join(' ').toLowerCase();
+  function lowerName(video) {
+    return video._name ?? String(video.name || '').toLowerCase();
+  }
 
-    let wantsHidden = false;
-    for (const term of parsed.terms) {
-      if (term.kind === 'field' && term.field === 'is' && !term.neg && term.values.includes('hidden')) {
-        wantsHidden = true;
-        break;
-      }
-    }
-    if (item.hidden && !wantsHidden && !showHidden) return { ok: false, ranges: [] };
-
-    const ranges = [];
+  function matches(video, parsed, { pathMode, showHidden, items } = {}) {
+    const item = items?.[video.id] || EMPTY_ITEM;
+    if (item.hidden && !parsed.wantsHidden && !showHidden) return false;
+    let haystack;
     for (const term of parsed.terms) {
       let hit;
-      if (term.kind === 'text' || term.kind === 'phrase') {
-        const haystack = pathMode ? relPath : name;
-        const needle = term.value.toLowerCase();
-        hit = haystack.includes(needle);
-        if (hit && !term.neg) addRanges(ranges, name, needle);
-      } else {
+      if (term.kind === 'field') {
         hit = matchField(video, item, term);
+      } else {
+        haystack ??= pathMode
+          ? video._path ?? (video.paths || []).map((p) => String(p.rel || '')).join(' ').toLowerCase()
+          : lowerName(video);
+        hit = haystack.includes(term.value);
       }
-      if (term.neg ? hit : !hit) return { ok: false, ranges: [] };
+      if (term.neg ? hit : !hit) return false;
     }
-    return { ok: true, ranges: mergeRanges(ranges) };
+    return true;
+  }
+
+  function highlightRanges(video, parsed) {
+    const ranges = [];
+    let name;
+    for (const term of parsed.terms) {
+      if (term.kind !== 'field' && !term.neg) {
+        name ??= lowerName(video);
+        addRanges(ranges, name, term.value);
+      }
+    }
+    return mergeRanges(ranges);
   }
 
   function segments(text, ranges) {
@@ -222,5 +222,5 @@
     return out;
   }
 
-  return { parse, match, segments, tokenize };
+  return { parse, matches, highlightRanges, segments, tokenize };
 });

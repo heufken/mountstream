@@ -49,7 +49,7 @@ const d = video({
 const videos = [a, b, c, d];
 
 function matches(v, query, opts) {
-  return S.match(v, S.parse(query), opts || {}).ok;
+  return S.matches(v, S.parse(query), opts);
 }
 
 test('parse handles words, phrases, exclusions and fields', () => {
@@ -132,10 +132,11 @@ test('path mode searches relative paths', () => {
 });
 
 test('highlight ranges and segments', () => {
-  const result = S.match(b, S.parse('coastal'), {});
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.ranges, [[11, 18]]);
-  assert.deepEqual(S.segments(b.name, result.ranges), [
+  const parsed = S.parse('COASTAL -other');
+  assert.equal(S.matches(b, parsed), true);
+  const ranges = S.highlightRanges(b, parsed);
+  assert.deepEqual(ranges, [[11, 18]]);
+  assert.deepEqual(S.segments(b.name, ranges), [
     { text: 'Workshop - ', mark: false },
     { text: 'Coastal', mark: true },
     { text: ' Seabird', mark: false },
