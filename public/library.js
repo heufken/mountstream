@@ -730,6 +730,7 @@
       if (data.items) Object.assign(items, data.items);
       savedSearches = Array.isArray(data.savedSearches) ? data.savedSearches : [];
       prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
+      window.ArchivePlayer.setState(items, prefs);
       renderSavedSearches();
       renderTagList();
       updateCurationInfo();

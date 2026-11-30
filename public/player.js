@@ -48,7 +48,6 @@
   let baseOffset = 0;
   let isRemux = false;
   let remuxForced = false;
-  let seenMarked = false;
   let positionReady = false;
   let pendingStart = 0;
   let requestedStart = 0;
@@ -56,10 +55,8 @@
   let noteTimer = null;
   let dragging = false;
   let saveTimer = null;
-  let statePromise = null;
   let lastFocus = null;
   let lastFocusId = null;
-  let openToken = 0;
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -144,6 +141,7 @@
     autoEl = document.createElement('input');
     autoEl.type = 'checkbox';
     autoEl.id = 'playerAutoplay';
+    autoEl.checked = prefs.autoplayNext !== false;
     const autoLabel = el('label', 'player-auto');
     autoLabel.append(autoEl, document.createTextNode(' Autoplay'));
     revealBtn = button('Reveal', 'Show the file in Explorer');
@@ -326,19 +324,11 @@
     });
   }
 
-  function ensureState() {
-    if (!statePromise) {
-      statePromise = fetch('/api/state', { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!data) return;
-          if (data.items) Object.assign(stateItems, data.items);
-          prefs = data.prefs || {};
-          autoEl.checked = prefs.autoplayNext !== false;
-        })
-        .catch(() => { statePromise = null; });
-    }
-    return statePromise;
+  function setState(items, savedPrefs) {
+    stateItems = items;
+    prefs = savedPrefs;
+    if (autoEl) autoEl.checked = prefs.autoplayNext !== false;
+    if (current) item = stateItems[current.id] || null;
   }
 
   function emitState(patch) {
@@ -349,12 +339,8 @@
 
   function patchItem(patch) {
     if (!current) return;
-    const next = Object.assign({}, item, patch);
-    if ('pos' in patch && !patch.pos) delete next.pos;
-    if ('plays' in patch && !patch.plays) delete next.plays;
-    item = next;
-    stateItems[current.id] = item;
     emitState(patch);
+    item = stateItems[current.id] || null;
     fetch('/api/state/' + current.id, {
       method: 'PATCH',
       headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
@@ -384,11 +370,8 @@
   }
 
   function maybeSeen() {
-    if (seenMarked || !duration || duration < 1) return;
-    if (absPos() / duration >= SEEN_AT) {
-      seenMarked = true;
-      patchItem({ seen: true });
-    }
+    if (!current || item?.seen || !duration || duration < 1) return;
+    if (absPos() / duration >= SEEN_AT) patchItem({ seen: true });
   }
 
   function startSaveTimer() {
@@ -439,8 +422,7 @@
   function loadCurrent() {
     current = queue[index];
     if (!current) return;
-    item = stateItems[current.id] ? Object.assign({}, stateItems[current.id]) : {};
-    seenMarked = !!item.seen;
+    item = stateItems[current.id] || {};
     duration = Number(current.durationSec) || 0;
     titleEl.textContent = current.name || '(untitled)';
     queueEl.textContent = (index + 1) + ' / ' + queue.length;
@@ -749,16 +731,11 @@
     root.hidden = false;
     setPlayerModal(true);
     root.focus();
-    const token = ++openToken;
-    ensureState().then(() => {
-      if (root.hidden || token !== openToken) return;
-      loadCurrent();
-    });
+    loadCurrent();
   }
 
   function close() {
     if (!root || root.hidden) return;
-    openToken++;
     savePos();
     stopSaveTimer();
     if (document.pictureInPictureElement) {
@@ -786,5 +763,5 @@
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   }
 
-  window.ArchivePlayer = { open, close, pauseForPrivacy, resumePosition };
+  window.ArchivePlayer = { open, close, pauseForPrivacy, resumePosition, setState };
 })();
