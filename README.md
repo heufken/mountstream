@@ -59,6 +59,10 @@ hidden if needed, waits up to 60 s for `/api/hello`, focuses an existing "Archiv
 window, or opens `browserPath` with `--app` and the separate `profileDir`. Failures show
 a MessageBox and append to `data\logs\launcher.log`.
 
+From the source checkout, run `node package-release.js` to refresh `release/`.
+It leaves existing release settings and runtime data alone. Before distributing,
+run `build-launcher.bat` inside `release/` and exclude local settings and runtime data.
+
 ## Upgrade
 
 1. Press `Quit` and wait for the window to close.
