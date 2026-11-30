@@ -40,6 +40,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 - `Status` shows mount, scan, previews, state-save health, and the live log.
 - `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
   With an external mount it scans only; restart that mount to see new uploads.
+  If a managed refresh fails, Status reports that the scan is using cached listings.
 
 ## Rebuild the launcher
 

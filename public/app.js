@@ -71,6 +71,7 @@
     if (s.scan && s.scan.state === 'interrupted') return ['warn', 'Scan interrupted'];
     if (s.scan && (s.scan.state === 'scanning' || s.scan.state === 'starting')) return ['warn', 'Scanning...'];
     if (s.state && s.state.lastError) return ['bad', 'State not saved'];
+    if (s.mount && s.mount.refreshWarning) return ['warn', 'Using cached directory list'];
     const m = s.mount ? s.mount.state : '';
     if (m === 'starting') return ['warn', 'Mounting...'];
     if (m === 'idle') return ['warn', 'Starting...'];
@@ -124,6 +125,7 @@
       ['Detail', s.mount.detail || '-'],
       ['Drive', s.mount.drive || '-'],
       ['Managed by Archive', s.mount.managed ? 'yes' : 'no'],
+      ['Directory refresh', s.mount.refreshWarning || '-'],
     ]);
     renderKV($('kv-scan'), scanRows(s.scan || {}));
     setStopVisible(s.scan);
