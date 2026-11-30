@@ -277,7 +277,7 @@
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !coverEl.open && statusPanel.open) {
+    if (e.key === 'Escape' && !coverEl.open && !document.body.classList.contains('player-open') && statusPanel.open) {
       statusPanel.open = false;
       statusBtn.focus();
     }

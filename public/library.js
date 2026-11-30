@@ -65,7 +65,6 @@
   let hiddenOnly = false;
   let seed = randomSeed();
   let selected = emptySelected();
-  const openState = Object.create(null);
   const expanded = Object.create(null);
   let renderPos = 0;
   let debounce = null;
@@ -882,8 +881,19 @@
   }
 
   function renderFacets() {
+    const sidebar = facetList.parentElement;
+    const sidebarTop = sidebar.scrollTop;
+    const focus = document.activeElement;
+    const previous = Array.from(facetList.children, (facet) => ({
+      open: facet.open,
+      focused: facet.contains(focus),
+      scrollTop: facet.lastElementChild.scrollTop,
+    }));
+    let nextFocus;
     facetList.textContent = '';
-    for (const group of GROUPS) {
+    for (const [i, group] of GROUPS.entries()) {
+      const oldFacet = previous[i];
+      const restoreFocus = oldFacet?.focused;
       const counts = new Map();
       for (const video of queryMatches) {
         if (!passesFacets(video, group.key)) continue;
@@ -907,13 +917,13 @@
 
       const details = document.createElement('details');
       details.className = 'facet';
-      details.open = openState[group.key] !== undefined ? openState[group.key] : !!group.open;
-      details.addEventListener('toggle', () => { openState[group.key] = details.open; });
+      details.open = oldFacet?.open ?? group.open;
 
       const summary = document.createElement('summary');
       const selectedCount = selected[group.key].size;
       summary.textContent = group.label + (selectedCount ? ' · ' + selectedCount : '');
       details.append(summary);
+      if (restoreFocus) nextFocus = summary;
 
       const body = document.createElement('div');
       body.className = 'facet-body';
@@ -932,6 +942,7 @@
           cb.checked = selected[group.key].has(value);
           cb.dataset.group = group.key;
           cb.dataset.value = value;
+          if (restoreFocus && value === focus.dataset.value) nextFocus = cb;
           const name = document.createElement('span');
           name.className = 'facet-name';
           name.textContent = displayValue(group, value);
@@ -956,6 +967,18 @@
 
       details.append(body);
       facetList.append(details);
+      body.scrollTop = oldFacet?.scrollTop || 0;
+    }
+    sidebar.scrollTop = sidebarTop;
+    if (nextFocus) {
+      nextFocus.focus({ preventScroll: true });
+      const scroll = nextFocus.closest('.facet-body');
+      if (scroll) {
+        const row = nextFocus.getBoundingClientRect();
+        const bounds = scroll.getBoundingClientRect();
+        if (row.top < bounds.top) scroll.scrollTop += row.top - bounds.top;
+        else if (row.bottom > bounds.bottom) scroll.scrollTop += row.bottom - bounds.bottom;
+      }
     }
   }
 
@@ -1196,7 +1219,7 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== '/') return;
-    if (document.body.classList.contains('privacy-on')) return;
+    if (document.body.classList.contains('privacy-on') || document.body.classList.contains('player-open')) return;
     const tag = (e.target && e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
     e.preventDefault();

@@ -57,6 +57,7 @@
   let saveTimer = null;
   let statePromise = null;
   let lastFocus = null;
+  let lastFocusId = null;
   let openToken = 0;
 
   function el(tag, cls, text) {
@@ -130,9 +131,12 @@
     root.id = 'player';
     root.hidden = true;
     root.tabIndex = -1;
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-labelledby', 'playerTitle');
 
     const top = el('div', 'player-top');
     titleEl = el('div', 'player-title', '');
+    titleEl.id = 'playerTitle';
     queueEl = el('div', 'player-queue', '');
     prevBtn = button('⏮', 'Previous video');
     nextBtn = button('⏭', 'Next video');
@@ -315,6 +319,9 @@
 
     syncVolume();
     document.addEventListener('keydown', onKey);
+    document.getElementById('privacyCover').addEventListener('close', () => {
+      if (root.getAttribute('aria-modal') === 'true' && !root.contains(document.activeElement)) root.focus();
+    });
   }
 
   function ensureState() {
@@ -582,19 +589,34 @@
     if (video.requestPictureInPicture) video.requestPictureInPicture().catch(() => { /* ignore */ });
   }
 
+  function setPlayerModal(on) {
+    document.getElementById('archiveSurface').inert = on;
+    root.inert = !on;
+    if (on) root.setAttribute('aria-modal', 'true');
+    else root.removeAttribute('aria-modal');
+    document.body.classList.toggle('player-open', on);
+  }
+
+  function restoreLibraryFocus() {
+    const target = lastFocus?.isConnected && lastFocus !== document.body ? lastFocus
+      : document.querySelector('#grid [data-id="' + CSS.escape(lastFocusId) + '"][tabindex]');
+    (target || document.getElementById('q')).focus({ preventScroll: true });
+  }
+
   // PiP keeps the video alive; hide the full-screen overlay so the library is usable.
   function minimizeForPip() {
     root.classList.add('pip-min');
-    document.body.classList.remove('player-open');
+    setPlayerModal(false);
     document.body.classList.add('player-pip');
+    restoreLibraryFocus();
   }
 
   function restoreFromPip() {
     root.classList.remove('pip-min');
     document.body.classList.remove('player-pip');
     if (!root.hidden) {
-      document.body.classList.add('player-open');
-      root.focus();
+      setPlayerModal(true);
+      if (!document.body.classList.contains('privacy-on')) root.focus();
     }
   }
 
@@ -623,9 +645,19 @@
   }
 
   function onKey(e) {
-    if (!root || root.hidden) return;
-    if (root.classList.contains('pip-min')) return;
+    if (!root || !root.contains(e.target) || e.defaultPrevented) return;
     if (document.body.classList.contains('privacy-on')) return;
+    if (e.key === 'Tab') {
+      const controls = Array.from(root.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'))
+        .filter((el) => el.getClientRects().length);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (first && (e.shiftKey ? e.target === first || e.target === root : e.target === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       close();
@@ -708,10 +740,11 @@
     if (index < 0) return;
     copyIndex = opts && Number.isInteger(opts.copyIndex) ? opts.copyIndex : -1;
     lastFocus = document.activeElement;
+    lastFocusId = id;
     root.classList.remove('pip-min');
     document.body.classList.remove('player-pip');
     root.hidden = false;
-    document.body.classList.add('player-open');
+    setPlayerModal(true);
     root.focus();
     const token = ++openToken;
     ensureState().then(() => {
@@ -735,16 +768,14 @@
     root.hidden = true;
     root.classList.remove('pip-min');
     document.body.classList.remove('player-pip');
-    document.body.classList.remove('player-open');
+    setPlayerModal(false);
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.metadata = null; } catch (_) { /* ignore */ }
       setMediaState('none');
     }
     current = null;
     copyIndex = -1;
-    if (lastFocus && lastFocus.focus) {
-      try { lastFocus.focus(); } catch (_) { /* ignore */ }
-    }
+    restoreLibraryFocus();
   }
 
   function pauseForPrivacy() {
