@@ -165,31 +165,49 @@
       <h2 id="statusTitle">Status &amp; log</h2>
       <form method="dialog"><button class="btn" autofocus>Done</button></form>
     </div>
-    <p class="status-options">
-      <span id="statusHealthDetail">Connecting...</span>
+    <div class="status-overview">
+      <strong id="statusHealthDetail">Connecting...</strong>
       <span id="libState" class="muted"></span>
-      <label class="ctl"><input id="chkScrub" type="checkbox"> Hover scrub</label>
-      <span id="previewState" class="muted small"></span>
-    </p>
-    <div class="wrap">
-      <section class="card"><h2>Server</h2><dl id="kv-server" class="kv"></dl></section>
-      <section class="card"><h2>Window</h2><dl id="kv-window" class="kv"></dl></section>
-      <section class="card"><h2>Mount</h2><dl id="kv-mount" class="kv"></dl></section>
-      <section class="card"><h2>Scan</h2><dl id="kv-scan" class="kv"></dl></section>
-      <section class="card">
-        <h2>Curation</h2>
-        <p id="curationInfo" class="muted"></p>
-        <p>
-          <a id="btnExport" class="btn btn-small" href="/api/state/export">Export state</a>
-          <button id="btnImport" class="btn btn-small" type="button">Import state</button>
-          <input id="importFile" type="file" accept="application/json,.json" hidden>
-        </p>
-      </section>
-      <section class="card wide">
-        <h2>Log</h2>
-        <pre id="log" class="log"></pre>
-      </section>
+      <p id="scanSummary"></p>
     </div>
+    <div class="status-section status-scrub">
+      <label class="ctl"><input id="chkScrub" type="checkbox" aria-describedby="previewState"> Hover scrub</label>
+      <span id="previewState" class="muted"></span>
+    </div>
+    <section class="status-section" aria-labelledby="curationTitle">
+      <h3 id="curationTitle">Curation</h3>
+      <p id="curationInfo" class="muted"></p>
+      <div class="modal-actions">
+        <button id="btnImport" class="btn" type="button">Import</button>
+        <a id="btnExport" class="btn" href="/api/state/export" download>Export</a>
+        <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear curation" aria-haspopup="dialog" disabled>Clear</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p id="curationResult" class="muted" role="status"></p>
+    </section>
+    <details class="status-section">
+      <summary>Diagnostics</summary>
+      <div class="status-diagnostics">
+        <section><h3>Server</h3><dl id="kv-server" class="kv"></dl></section>
+        <section><h3>Window</h3><dl id="kv-window" class="kv"></dl></section>
+        <section><h3>Mount</h3><dl id="kv-mount" class="kv"></dl></section>
+        <section><h3>Scan</h3><dl id="kv-scan" class="kv"></dl></section>
+      </div>
+    </details>
+    <details id="statusLog" class="status-section">
+      <summary>Log</summary>
+      <pre id="log" class="log" tabindex="0" aria-label="Archive log"></pre>
+    </details>
+
+    <dialog id="curationConfirm" class="tagdialog" aria-labelledby="curationConfirmTitle" aria-describedby="curationConfirmText">
+      <h2 id="curationConfirmTitle">Clear curation?</h2>
+      <p id="curationConfirmText">Reset favorites, seen and hidden flags, tags, and playback history for all videos.
+        Archive makes a backup first. Video files, saved views, and preferences stay unchanged.</p>
+      <form method="dialog" class="modal-actions">
+        <button class="btn" value="cancel" autofocus>Cancel</button>
+        <button class="btn btn-danger" value="clear">Clear curation</button>
+      </form>
+    </dialog>
   </dialog>
 </div>
 

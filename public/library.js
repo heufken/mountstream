@@ -38,6 +38,7 @@
   const tagCurrent = $('tagCurrent');
   const tagInput = $('tagInput');
   const curationInfo = $('curationInfo');
+  const curationClear = $('curationClear');
   const importFile = $('importFile');
   const viewGridBtn = $('btnViewGrid');
   const viewListBtn = $('btnViewList');
@@ -588,16 +589,20 @@
   }
 
   function updateCurationInfo() {
+    let count = 0;
     let fav = 0;
     let seen = 0;
     let hidden = 0;
     for (const item of Object.values(items)) {
+      count++;
       if (item.fav) fav++;
       if (item.seen) seen++;
       if (item.hidden) hidden++;
     }
-    curationInfo.textContent = Object.keys(items).length + ' items · ' + fav + ' fav · ' +
-      seen + ' seen · ' + hidden + ' hidden · ' + savedSearches.length + ' saved';
+    curationInfo.textContent = count + (count === 1 ? ' video record' : ' video records') + ' · ' +
+      fav + (fav === 1 ? ' favorite' : ' favorites') + ' · ' + seen + ' seen · ' + hidden + ' hidden · ' +
+      savedSearches.length + (savedSearches.length === 1 ? ' saved view' : ' saved views');
+    curationClear.disabled = count === 0;
     hiddenCount.textContent = String(hidden);
   }
 
@@ -667,11 +672,14 @@
   function applyCurationPatches(patches) {
     const cards = [];
     let rebuild = false;
+    let countChanged = false;
     let tagsChanged = false;
     for (const [id, patch] of Object.entries(patches)) {
       const video = 'pos' in patch ? videoById(id) : null;
       const couldResume = video && canResume(video);
+      const hadItem = !!items[id];
       localPatch(id, patch);
+      countChanged ||= hadItem !== !!items[id];
       rebuild ||= affectsResults(patch);
       if (video && !rebuild) {
         const thumb = grid.querySelector(`.vcard[data-id="${CSS.escape(id)}"] .vthumb`);
@@ -683,7 +691,7 @@
     }
     if (rebuild) apply({ write: false, keepDepth: true });
     else if (cards.length) refreshCards(cards);
-    if (cards.length) updateCurationInfo();
+    if (cards.length || countChanged) updateCurationInfo();
     if (tagsChanged) renderTagList();
   }
 
@@ -1263,7 +1271,7 @@
   function renderPreviewState(p) {
     if (!previewState) return;
     if (!p || !p.enabled) {
-      previewState.textContent = 'Hover scrub off';
+      previewState.textContent = 'Previews off';
       previewState.removeAttribute('title');
       return;
     }
@@ -1783,6 +1791,39 @@
     }
     renderSavedSearches();
     patchTop({ savedSearches });
+  });
+
+  const curationResult = $('curationResult');
+  const curationConfirm = $('curationConfirm');
+  curationClear.addEventListener('click', () => {
+    if (curationClear.hasAttribute('aria-disabled')) return;
+    curationConfirm.returnValue = '';
+    curationConfirm.showModal();
+  });
+  curationConfirm.addEventListener('close', async () => {
+    if (curationConfirm.returnValue !== 'clear') return;
+    curationClear.setAttribute('aria-disabled', 'true');
+    curationResult.textContent = 'Backing up and clearing curation…';
+    try {
+      const res = await fetch('/api/state/items', { method: 'DELETE', headers: { 'X-Archive': '1' } });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'HTTP ' + res.status);
+      }
+      for (const id of Object.keys(items)) delete items[id];
+      undoHiddenIds = [];
+      showBulkNotice();
+      if (document.activeElement === curationClear) $('btnExport').focus({ preventScroll: true });
+      updateCurationInfo();
+      renderTagList();
+      window.ArchivePlayer.setState(items, prefs);
+      apply({ write: false, keepDepth: true });
+      curationResult.textContent = 'Curation cleared. Backup saved.';
+    } catch (e) {
+      curationResult.textContent = 'Could not clear curation: ' + e.message;
+    } finally {
+      curationClear.removeAttribute('aria-disabled');
+    }
   });
 
   document.getElementById('btnImport').addEventListener('click', () => importFile.click());

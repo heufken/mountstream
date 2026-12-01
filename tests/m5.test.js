@@ -170,6 +170,7 @@ test('unreadable state stays read-only without replacing its source', (t) => {
     assert.throws(() => store.patch({ prefs: { view: 'list' } }), { status: 503 });
     assert.throws(() => store.patchItem(ID_A, { fav: true }), { status: 503 });
     assert.throws(() => store.removeItem(ID_A), { status: 503 });
+    assert.throws(() => store.clearItems(), { status: 503 });
     assert.throws(() => store.replace({ items: {} }), { status: 503 });
     assert.throws(() => store.scheduleSave(), { status: 503 });
     store.flushSync();
@@ -216,6 +217,39 @@ test('each import backs up pending curation without changing the daily backup', 
   assert.equal(imports.length, 2);
   assert.deepEqual(new Set(imports.map(readBackup)), new Set([before, between]));
   assert.deepEqual(readBackup(daily), disk);
+});
+
+test('clear backs up pending records without dropping views or preferences', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  store.patch({
+    items: { [ID_A]: { hidden: true, pos: 12 }, [ID_B]: { fav: true, tags: ['keep'] } },
+    prefs: { blur: true },
+    savedSearches: [{ name: 'Favs', q: 'is:fav' }],
+  });
+  const original = structuredClone(store.get());
+  store.clearItems();
+  store.flushSync();
+  const result = store.init(tmp.cfg);
+  assert.deepEqual(result, { ...original, items: {} });
+
+  const backups = fs.readdirSync(tmp.cfg.backupsDir).filter((name) => name.startsWith('state-clear-'));
+  assert.equal(backups.length, 1);
+  const backup = JSON.parse(fs.readFileSync(path.join(tmp.cfg.backupsDir, backups[0]), 'utf8'));
+  assert.deepEqual(backup, original);
+  store.clearItems();
+  assert.equal(fs.readdirSync(tmp.cfg.backupsDir).filter((name) => name.startsWith('state-clear-')).length, 1);
+});
+
+test('a failed backup prevents clearing curation', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  store.patchItem(ID_A, { seen: true, pos: 12 });
+  t.mock.method(fs, 'renameSync', () => { throw new Error('backup rename failed'); });
+  assert.throws(() => store.clearItems(), /Cannot back up state before clear/);
+  assert.deepEqual(store.get().items, { [ID_A]: { seen: true, pos: 12 } });
 });
 
 test('an import backup failure leaves pending curation and its save intact', (t) => {

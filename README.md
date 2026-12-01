@@ -42,8 +42,8 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 - Click a video to play. **Up next** follows the current results. **Back to library** returns to the
   original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
 - **Status** briefly shows mount progress and healthy outcomes, then returns to a colored icon.
-  Warnings and errors stay visible where space allows. Open Status for the full message, mount,
-  scan, previews, state-save health, logs, and the hover scrub setting.
+  Warnings and errors stay visible where space allows. Open Status for library health
+  and hover scrub. Expand **Diagnostics** or **Log** for troubleshooting.
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
 - Archive opens the saved catalog without scanning again. If no scan has completed,
@@ -86,8 +86,11 @@ run `build-launcher.bat` inside `release/` and exclude local settings and runtim
 
 `library.json` and `state.json` are versioned JSON. Unknown fields are ignored; state is
 keyed by content ID, so moves and renames do not lose curation. Daily state backups are
-in `data\backups\` (14 kept). Export/import is in `Status` → `Curation`. Import
-requires a separate backup of the current curation, including unsaved edits.
+in `data\backups\` (14 kept). **Status** → **Curation** has **Import**, **Export**, and
+**Clear**. Clear resets per-video favorites, seen and hidden flags, tags, and
+playback history. It keeps video files, saved views, and preferences. Import and
+Clear both back up the current state, including unsaved edits. Restore a backup
+through **Import**.
 
 ## Plan B: run without Archive.exe
 

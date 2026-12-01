@@ -191,6 +191,12 @@ async function handleState(req, res, p) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (p === '/api/state/items') {
+    if (method !== 'DELETE') return sendText(res, 405, 'Method not allowed');
+    store.clearItems();
+    return sendJson(res, 200, { ok: true });
+  }
+
   const m = /^\/api\/state\/([0-9a-f]{16})$/.exec(p);
   if (m) {
     if (method === 'PATCH') {

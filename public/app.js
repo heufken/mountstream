@@ -11,6 +11,7 @@
   const statusTint = $('statusTint');
   const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
   const logEl = $('log');
+  const statusLog = $('statusLog');
   const overlay = $('overlay');
   const rescanBtn = $('btnRescan');
   const scanContent = $('scanContent');
@@ -18,6 +19,7 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const scanLabel = $('scanLabel');
   const scanStop = $('scanStop');
+  const scanSummary = $('scanSummary');
   const scanAnnouncement = $('scanAnnouncement');
   const coverEl = $('privacyCover');
 
@@ -47,6 +49,7 @@
     statusMotion?.cancel();
     clearTimeout(statusFeedbackTimer);
     statusBtn.dataset.kind = kind;
+    statusHealthDetail.dataset.kind = kind;
     const href = kind === 'bad' || (kind === 'warn' && !brief) ? '/icons.svg#warning' : '/icons.svg#status';
     if (statusIcon.getAttribute('href') !== href) statusIcon.setAttribute('href', href);
     if (textChanged) {
@@ -175,6 +178,8 @@
       showScanFeedback(initialDone ? '' : SCAN_RESULTS[scanState] || '');
     }
     syncScanButton();
+    const summary = s.detail || 'Scanner ready';
+    if (scanSummary.textContent !== summary) scanSummary.textContent = summary;
     renderKV($('kv-scan'), scanRows(s));
   }
 
@@ -341,6 +346,10 @@
 
   statusPanel.addEventListener('close', () => {
     statusBtn.setAttribute('aria-expanded', 'false');
+  });
+
+  statusLog.addEventListener('toggle', () => {
+    if (statusLog.open) logEl.scrollTop = logEl.scrollHeight;
   });
 
   document.addEventListener('keydown', (e) => {
