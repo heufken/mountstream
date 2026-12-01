@@ -116,9 +116,6 @@ body:has(dialog[open]) { overflow: hidden; }
 .option:is(:hover, :focus-visible) { background: var(--panel-2); }
 .option[aria-pressed="true"] { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); font-weight: 650; }
 .option > span { margin-inline-start: auto; color: var(--mut); font-variant-numeric: tabular-nums; }
-.shelf-tags summary { padding: 7px 8px; cursor: pointer; border-radius: 6px; }
-.shelf-tags summary:hover { background: var(--panel-2); }
-#shelfTags { max-height: min(240px, 45vh); overflow: auto; padding-inline-start: 8px; }
 @supports (position-area: bottom span-right) {
   #btnShelves { anchor-name: --shelves; }
   #btnView { anchor-name: --view; }

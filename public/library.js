@@ -55,10 +55,10 @@
   const continueBtn = $('btnContinue');
   const allBtn = $('btnAll');
   const favoritesBtn = $('btnFavorites');
+  const favoriteCount = $('favoriteCount');
   const shelvesBtn = $('btnShelves');
   const shelves = $('shelves');
   const shelfLabel = $('shelfLabel');
-  const shelfTags = $('shelfTags');
   const copiesDialog = $('copiesDialog');
   const copiesTitle = $('copiesTitle');
   const copiesList = $('copiesList');
@@ -68,16 +68,18 @@
     { key: 'source', label: 'Source', open: true, limit: 30 },
     { key: 'series', label: 'Series', open: false, limit: 30, sort: 'count' },
     { key: 'folder', label: 'Folder', open: true, limit: 30 },
+    { key: 'tag', label: 'Tags', open: false, limit: 30 },
     { key: 'ext', label: 'Extension', open: false, limit: 20 },
     { key: 'year', label: 'Year', open: false, limit: 20 },
   ];
   const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
-  const COLLECTIONS = new Set(['continue', 'favorite', 'tag']);
+  const COLLECTIONS = new Set(['continue', 'favorite']);
   const ACTION_ICONS = { fav: 'star', seen: 'seen', hide: 'eye-off', tags: 'tag', copies: 'copies' };
   const CHUNK = 120;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
   const items = Object.create(null);
+  const tagLabels = new Map();
   const selectedIds = new Set();
   let undoHiddenIds = [];
   let bulkNoticeMotion;
@@ -94,7 +96,6 @@
   let dupOnly = false;
   let hiddenOnly = false;
   let collection = '';
-  let shelfTag = '';
   let openCardActions = null;
   let seed = randomSeed();
   let selected = emptySelected();
@@ -189,7 +190,9 @@
       if (group.key === skipKey) continue;
       const set = selected[group.key];
       if (!set.size) continue;
-      if (group.key === 'folder' ? !video.folders.some((folder) => set.has(folder))
+      if (group.key === 'tag') {
+        if (!items[video.id]?.tags?.some((tag) => set.has(tag.toLowerCase()))) return false;
+      } else if (group.key === 'folder' ? !video.folders.some((folder) => set.has(folder))
         : !set.has(valueOf(video, group.key))) return false;
     }
     return true;
@@ -604,15 +607,19 @@
       savedSearches.length + (savedSearches.length === 1 ? ' saved view' : ' saved views');
     curationClear.disabled = count === 0;
     hiddenCount.textContent = String(hidden);
+    updateFavoriteCount();
   }
 
   function renderTagList() {
-    const tags = new Set();
+    tagLabels.clear();
     for (const item of Object.values(items)) {
-      for (const tag of item.tags || []) tags.add(tag);
+      for (const tag of item.tags || []) {
+        const key = tag.toLowerCase();
+        if (!tagLabels.has(key)) tagLabels.set(key, tag);
+      }
     }
     tagListEl.textContent = '';
-    for (const tag of Array.from(tags).sort((a, b) => collator.compare(a, b))) {
+    for (const tag of Array.from(tagLabels.values()).sort(collator.compare)) {
       const option = document.createElement('option');
       option.value = tag;
       tagListEl.append(option);
@@ -660,7 +667,7 @@
 
   function affectsResults(patch) {
     if ('hidden' in patch || (sort === 'recent' && 'lastPlayed' in patch) ||
-        (collection === 'favorite' && 'fav' in patch) || (collection === 'tag' && 'tags' in patch)) return true;
+        (collection === 'favorite' && 'fav' in patch) || (selected.tag.size && 'tags' in patch)) return true;
     return parsed.terms.some((term) => {
       if (term.field === 'tag') return 'tags' in patch;
       if (term.field !== 'is') return false;
@@ -689,10 +696,11 @@
       if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
       tagsChanged ||= 'tags' in patch;
     }
+    if (tagsChanged) renderTagList();
     if (rebuild) apply({ write: false, keepDepth: true });
     else if (cards.length) refreshCards(cards);
     if (cards.length || countChanged) updateCurationInfo();
-    if (tagsChanged) renderTagList();
+    if (tagsChanged && !rebuild && !facets.hidden) renderFacets();
   }
 
   async function savePatches(patches, optimistic = true) {
@@ -1025,6 +1033,7 @@
   }
 
   function displayValue(group, value) {
+    if (group.key === 'tag') return tagLabels.get(value) || value;
     return group.key === 'ext' ? value.toUpperCase() : value;
   }
 
@@ -1074,6 +1083,13 @@
           for (const folder of video.folders) counts.set(folder, (counts.get(folder) || 0) + 1);
           continue;
         }
+        if (group.key === 'tag') {
+          for (const tag of items[video.id]?.tags || []) {
+            const value = tag.toLowerCase();
+            counts.set(value, (counts.get(value) || 0) + 1);
+          }
+          continue;
+        }
         const value = valueOf(video, group.key);
         if (!value) continue;
         counts.set(value, (counts.get(value) || 0) + 1);
@@ -1107,7 +1123,7 @@
       if (!values.length) {
         const none = document.createElement('p');
         none.className = 'facet-none';
-        none.textContent = 'No values';
+        none.textContent = group.key === 'tag' ? 'No tags' : 'No values';
         body.append(none);
       } else {
         const limit = expanded[group.key] ? values.length : (group.limit || 30);
@@ -1173,7 +1189,7 @@
   }
 
   function syncCollections() {
-    const shelf = dupOnly || hiddenOnly || collection === 'favorite' || collection === 'tag';
+    const shelf = dupOnly || hiddenOnly || collection === 'favorite';
     allBtn.setAttribute('aria-pressed', String(!shelf && !collection));
     continueBtn.setAttribute('aria-pressed', String(collection === 'continue'));
     dupBtn.setAttribute('aria-pressed', String(dupOnly));
@@ -1181,44 +1197,27 @@
     favoritesBtn.setAttribute('aria-pressed', String(collection === 'favorite'));
     shelvesBtn.classList.toggle('active', shelf);
     shelfLabel.textContent = hiddenOnly ? 'Hidden' : dupOnly ? 'Duplicates' :
-      collection === 'favorite' ? 'Favorites' : collection === 'tag' ? shelfTag : 'Shelves';
+      collection === 'favorite' ? 'Favorites' : 'Shelves';
     shelvesBtn.setAttribute('aria-label', shelf ? 'Shelves: ' + shelfLabel.textContent : 'Shelves');
   }
 
-  function browseCollection(next, tag = '') {
+  function browseCollection(next) {
     if (next === 'continue') sort = 'recent';
     collection = COLLECTIONS.has(next) ? next : '';
     hiddenOnly = next === 'hidden';
     dupOnly = next === 'duplicates';
-    shelfTag = tag;
     sortEl.value = sort;
     if (shelves.matches(':popover-open')) shelves.hidePopover();
     apply({ push: true });
   }
 
-  function renderShelfTags() {
-    const tags = new Map();
+  function updateFavoriteCount() {
+    let count = 0;
     for (const video of videos) {
       const item = items[video.id];
-      if (!item || item.hidden) continue;
-      for (const tag of item.tags || []) tags.set(tag.toLowerCase(), tags.get(tag.toLowerCase()) || tag);
+      if (item?.fav && !item.hidden) count++;
     }
-    shelfTags.replaceChildren();
-    for (const label of [...tags.values()].sort(collator.compare)) {
-      const button = document.createElement('button');
-      button.className = 'option';
-      button.type = 'button';
-      button.textContent = label;
-      button.setAttribute('aria-pressed', String(collection === 'tag' && shelfTag.toLowerCase() === label.toLowerCase()));
-      button.onclick = () => browseCollection('tag', label);
-      shelfTags.append(button);
-    }
-    if (!tags.size) {
-      const empty = document.createElement('p');
-      empty.className = 'facet-none';
-      empty.textContent = 'Tag a video to start a shelf.';
-      shelfTags.append(empty);
-    }
+    favoriteCount.textContent = String(count);
   }
 
   function updateDupCount() {
@@ -1313,7 +1312,6 @@
     if (dupOnly) params.set('dup', '1');
     if (hiddenOnly) params.set('hidden', '1');
     if (collection) params.set('shelf', collection);
-    if (collection === 'tag') params.set('tag', shelfTag);
     params.set('view', view);
     if (sort === 'shuffle') params.set('seed', String(seed));
     for (const group of GROUPS) {
@@ -1334,9 +1332,7 @@
     q = params.get('q') || '';
     sort = params.get('sort') || 'path';
     const shelf = params.get('shelf');
-    shelfTag = shelf === 'tag' ? params.get('tag') || '' : '';
-    collection = sort === 'continue' ? 'continue' :
-      COLLECTIONS.has(shelf) && (shelf !== 'tag' || shelfTag) ? shelf : '';
+    collection = sort === 'continue' ? 'continue' : COLLECTIONS.has(shelf) ? shelf : '';
     if (sort === 'continue') sort = 'recent';
     if (!SORTS.has(sort)) sort = 'path';
     pathMode = params.get('path') === '1';
@@ -1350,7 +1346,7 @@
     selected = emptySelected();
     for (const group of GROUPS) {
       for (const value of params.getAll(group.key)) {
-        if (value) selected[group.key].add(value);
+        if (value) selected[group.key].add(group.key === 'tag' ? value.toLowerCase() : value);
       }
     }
   }
@@ -1367,12 +1363,10 @@
     const started = performance.now();
     parsed = S.parse(q);
     syncCollections();
-    const tag = shelfTag.toLowerCase();
     const search = { pathMode, items, showHidden: hiddenOnly };
     queryMatches = videos.filter((video) =>
       (collection !== 'continue' || canResume(video)) &&
       (collection !== 'favorite' || items[video.id]?.fav) &&
-      (collection !== 'tag' || items[video.id]?.tags?.some((value) => value.toLowerCase() === tag)) &&
       (!hiddenOnly || items[video.id]?.hidden) &&
       (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
       S.matches(video, parsed, search));
@@ -1423,6 +1417,7 @@
     libraryRevision = data.revision;
     videos = (Array.isArray(data.videos) ? data.videos : []).map(prepare);
     updateDupCount();
+    updateFavoriteCount();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
     libState.textContent = 'Library scanned ' + scanned + (data.scan && data.scan.state === 'scanning' ? ' · scanning' : '');
     apply({ write: false, keepDepth: true });
@@ -1572,9 +1567,6 @@
   favoritesBtn.addEventListener('click', () => browseCollection('favorite'));
   hiddenBtn.addEventListener('click', () => browseCollection('hidden'));
   dupBtn.addEventListener('click', () => browseCollection('duplicates'));
-  shelves.addEventListener('beforetoggle', (event) => {
-    if (event.newState === 'open') renderShelfTags();
-  });
 
   filtersBtn.addEventListener('click', () => {
     facets.hidden = !facets.hidden;
