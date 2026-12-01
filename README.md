@@ -39,6 +39,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   On wide windows, the library toolbar and open Filters panel stay visible while scrolling.
 - Hover or focus a tile to favorite, mark seen, hide, or tag it. Check videos to use **Actions** in
   the library toolbar. After hiding videos, use **Undo** there to restore them.
+  In **Edit tags** or **Actions**, pick an existing tag or choose **New tag…** to type one.
 - Turn on thumbnail blur with **Privacy**. Press `` ` `` to cover Archive, pause playback, and exit
   PiP. Press it again to uncover.
 - Click a video to play. **Up next** follows the current results. **Back to library** returns to the

@@ -300,8 +300,17 @@ body.blur-thumbs .vcard:is(:focus-visible, :has(:focus-visible)) .vthumb img { f
   opacity: 0; background: color-mix(in srgb, var(--acc) 12%, transparent); }
 #bulkNotice[data-hide-confirmed] .bulk-notice-tint { opacity: 1; }
 .bulkbar strong { color: var(--fg); font-size: 12px; }
-.bulk-tag { display: grid; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); color: var(--mut); }
-.tag-input { font: inherit; font-size: 12px; padding: 3px 8px; min-width: 120px; border-radius: 6px;
+.bulk-tag { padding: 6px 8px; border-top: 1px solid var(--line); color: var(--mut); }
+.tag-picker { display: grid; gap: 6px; }
+.tag-picker :is(.select, .tag-input) { width: 100%; min-width: 0; min-height: 36px; }
+@supports (appearance: base-select) {
+  .tag-picker .select > button { display: flex; flex: 1; min-width: 0; padding: 0; border: 0;
+    font: inherit; color: inherit; background: transparent; }
+  .tag-picker selectedcontent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag-picker .select::picker-icon { flex: none; }
+  .tag-picker option { overflow-wrap: anywhere; }
+}
+.tag-input { font: inherit; padding: 6px 11px; border-radius: var(--radius-sm);
   background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
 
 .tagdialog { max-width: 480px; width: calc(100vw - 40px); background: var(--panel); color: var(--fg);
@@ -309,11 +318,10 @@ body.blur-thumbs .vcard:is(:focus-visible, :has(:focus-visible)) .vthumb img { f
 .tagdialog::backdrop { background: rgba(0, 0, 0, .6); }
 .tagdialog h2 { margin: 0 0 10px; font-size: 15px; overflow-wrap: anywhere; }
 .taglist { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.tag-chip { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+.tag-chip { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px; max-width: 100%; overflow-wrap: anywhere;
   background: transparent; color: var(--fg); border: 1px solid var(--line); cursor: pointer; }
 .tag-chip:hover { color: var(--bad); border-color: var(--bad); }
 .tagform { display: flex; gap: 6px; align-items: center; }
-.tagform .tag-input { flex: 1; }
 
 .copiesdialog { max-width: 760px; }
 .copies-list { display: grid; gap: 8px; margin-bottom: 8px; }

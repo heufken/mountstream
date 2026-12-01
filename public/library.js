@@ -30,12 +30,13 @@
   const bulkHideBtn = bulkBar.querySelector('[data-bulk="hide"]');
   const bulkUnhideBtn = bulkBar.querySelector('[data-bulk="unhide"]');
   const bulkCount = $('bulkCount');
+  const bulkTagChoice = $('bulkTagChoice');
   const bulkTags = $('bulkTags');
   const savedList = $('savedList');
-  const tagListEl = $('tagList');
   const tagDialog = $('tagDialog');
   const tagTitle = $('tagTitle');
   const tagCurrent = $('tagCurrent');
+  const tagChoice = $('tagChoice');
   const tagInput = $('tagInput');
   const curationInfo = $('curationInfo');
   const curationClear = $('curationClear');
@@ -271,6 +272,7 @@
     btn.title = label;
     btn.setAttribute('aria-label', label);
     if (act === 'fav' || act === 'seen') btn.setAttribute('aria-pressed', String(active));
+    if (act === 'tags') btn.setAttribute('aria-haspopup', 'dialog');
     if (act === 'hide') btn.disabled = hiddenBusy;
     return btn;
   }
@@ -610,7 +612,7 @@
     updateFavoriteCount();
   }
 
-  function renderTagList() {
+  function refreshTags() {
     tagLabels.clear();
     for (const item of Object.values(items)) {
       for (const tag of item.tags || []) {
@@ -618,12 +620,22 @@
         if (!tagLabels.has(key)) tagLabels.set(key, tag);
       }
     }
-    tagListEl.textContent = '';
-    for (const tag of Array.from(tagLabels.values()).sort(collator.compare)) {
-      const option = document.createElement('option');
-      option.value = tag;
-      tagListEl.append(option);
+    if (tagDialog.open) renderTagCurrent();
+    if (bulkMenu.matches(':popover-open')) renderTagOptions(bulkTagChoice, bulkTags);
+  }
+
+  function renderTagOptions(choice, input, applied = []) {
+    const assigned = new Set(applied.map((tag) => tag.toLowerCase()));
+    const previous = choice.value;
+    const options = document.createDocumentFragment();
+    for (const tag of [...tagLabels.values()].sort(collator.compare)) {
+      if (!assigned.has(tag.toLowerCase())) options.append(new Option(tag, tag));
     }
+    choice.length = 1;
+    choice.append(options);
+    choice.value = previous;
+    if (choice.selectedIndex < 0) choice.selectedIndex = 0;
+    input.hidden = !!choice.value;
   }
 
   function restoreCardFocus(focus) {
@@ -696,7 +708,7 @@
       if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
       tagsChanged ||= 'tags' in patch;
     }
-    if (tagsChanged) renderTagList();
+    if (tagsChanged) refreshTags();
     if (rebuild) apply({ write: false, keepDepth: true });
     else if (cards.length) refreshCards(cards);
     if (cards.length || countChanged) updateCurationInfo();
@@ -807,7 +819,7 @@
       prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
       window.ArchivePlayer.setState(items, prefs);
       renderSavedSearches();
-      renderTagList();
+      refreshTags();
       updateCurationInfo();
     } catch (_) { /* curation state is optional for viewing */ }
   }
@@ -815,6 +827,7 @@
   function renderTagCurrent() {
     tagCurrent.textContent = '';
     const tags = (tagTarget && items[tagTarget] && items[tagTarget].tags) || [];
+    renderTagOptions(tagChoice, tagInput, tags);
     if (!tags.length) {
       const none = document.createElement('p');
       none.className = 'facet-none';
@@ -829,6 +842,7 @@
       chip.dataset.tag = tag;
       chip.textContent = tag + ' ×';
       chip.title = 'Remove ' + tag;
+      chip.setAttribute('aria-label', 'Remove tag ' + tag);
       tagCurrent.append(chip);
     }
   }
@@ -837,6 +851,7 @@
     tagTarget = id;
     const video = videoById(id);
     tagTitle.textContent = video ? video.name : 'Tags';
+    tagChoice.selectedIndex = 0;
     tagInput.value = '';
     renderTagCurrent();
     if (typeof tagDialog.showModal === 'function') {
@@ -844,20 +859,20 @@
     } else {
       tagDialog.setAttribute('open', '');
     }
-    tagInput.focus();
+    (tagChoice.options.length > 1 ? tagChoice : tagInput).focus();
   }
 
   function addTag() {
     if (!tagTarget) return;
-    const tag = tagInput.value.trim();
+    const tag = tagChoice.value || tagInput.value.trim();
     if (!tag) return;
-    const tags = ((items[tagTarget] && items[tagTarget].tags) || []).slice();
-    if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-      tags.push(tag);
-      savePatches({ [tagTarget]: { tags } });
-    }
+    const tags = items[tagTarget]?.tags || [];
+    tagChoice.selectedIndex = 0;
     tagInput.value = '';
-    renderTagCurrent();
+    tagInput.hidden = false;
+    if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+      savePatches({ [tagTarget]: { tags: tags.concat(tag) } });
+    }
   }
 
   function copyButton(text, label) {
@@ -1520,6 +1535,11 @@
 
   animatePointerOpen(viewBtn, viewMenu);
   animatePointerOpen(bulkActionsBtn, bulkMenu);
+  bulkMenu.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'open') renderTagOptions(bulkTagChoice, bulkTags);
+  });
+  bulkTagChoice.addEventListener('change', () => { bulkTags.hidden = !!bulkTagChoice.value; });
+  tagChoice.addEventListener('change', () => { tagInput.hidden = !!tagChoice.value; });
 
   viewMenu.addEventListener('click', (event) => {
     const option = event.target.closest('[data-density]');
@@ -1686,18 +1706,22 @@
     }
 
     if (kind === 'tagAdd' || kind === 'tagRemove') {
-      const tag = bulkTags.value.trim();
+      const tag = bulkTagChoice.value || bulkTags.value.trim();
       if (!tag) return;
       const key = tag.toLowerCase();
       const patches = {};
       for (const id of ids) {
-        const cur = ((items[id] && items[id].tags) || []).slice();
+        const cur = items[id]?.tags || [];
         const has = cur.some((t) => t.toLowerCase() === key);
         if (kind === 'tagAdd' && !has) patches[id] = { tags: cur.concat(tag) };
         if (kind === 'tagRemove' && has) patches[id] = { tags: cur.filter((t) => t.toLowerCase() !== key) };
       }
       if (Object.keys(patches).length) savePatches(patches);
-      if (kind === 'tagAdd') bulkTags.value = '';
+      if (kind === 'tagAdd') {
+        bulkTagChoice.selectedIndex = 0;
+        bulkTags.value = '';
+        bulkTags.hidden = false;
+      }
       return;
     }
 
@@ -1741,12 +1765,13 @@
     if (!btn || !tagTarget) return;
     const key = btn.dataset.tag.toLowerCase();
     const tags = ((items[tagTarget] && items[tagTarget].tags) || []).filter((t) => t.toLowerCase() !== key);
+    const focused = document.activeElement === btn;
     savePatches({ [tagTarget]: { tags } });
-    renderTagCurrent();
+    if (focused) (tagCurrent.querySelector('button') || tagChoice).focus();
   });
 
   tagDialog.addEventListener('close', () => {
-    if (document.activeElement === document.body) {
+    if (document.activeElement === document.body || tagDialog.contains(document.activeElement)) {
       const button = grid.querySelector(`[data-id="${CSS.escape(tagTarget || '')}"] [data-act="tags"]`);
       (button || qInput).focus({ preventScroll: true });
     }
@@ -1797,7 +1822,7 @@
       showBulkNotice();
       if (document.activeElement === curationClear) $('btnExport').focus({ preventScroll: true });
       updateCurationInfo();
-      renderTagList();
+      refreshTags();
       window.ArchivePlayer.setState(items, prefs);
       apply({ write: false, keepDepth: true });
       curationResult.textContent = 'Curation cleared. Backup saved.';

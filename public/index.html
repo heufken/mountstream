@@ -93,7 +93,14 @@
           <button class="option" type="button" data-bulk="unseen">Mark unseen</button>
           <button class="option" type="button" data-bulk="hide">Hide</button>
           <button class="option" type="button" data-bulk="unhide">Unhide</button>
-          <label class="bulk-tag">Tag selected videos<input id="bulkTags" class="tag-input" list="tagList" placeholder="Tag"></label>
+          <div class="bulk-tag tag-picker">
+            <label for="bulkTagChoice">Tag selected videos</label>
+            <select id="bulkTagChoice" class="select">
+              <button type="button"><selectedcontent></selectedcontent></button>
+              <option value="">New tag…</option>
+            </select>
+            <input id="bulkTags" class="tag-input" aria-label="New tag name" placeholder="Type a new tag" maxlength="80" autocomplete="off">
+          </div>
           <button class="option" type="button" data-bulk="tagAdd">Add tag</button>
           <button class="option" type="button" data-bulk="tagRemove">Remove tag</button>
         </div>
@@ -126,15 +133,21 @@
       </div>
     </div>
   </main>
-  <datalist id="tagList"></datalist>
 
   <dialog id="tagDialog" class="tagdialog" aria-labelledby="tagTitle">
     <h2 id="tagTitle">Tags</h2>
     <div id="tagCurrent" class="taglist"></div>
-    <form id="tagForm" class="tagform">
-      <input id="tagInput" class="tag-input" list="tagList" placeholder="Add a tag" autocomplete="off">
-      <button class="btn btn-small" type="submit">Add</button>
-      <button id="tagClose" class="btn btn-small" type="button">Done</button>
+    <form id="tagForm" class="tag-picker">
+      <label for="tagChoice">Tag to add</label>
+      <select id="tagChoice" class="select">
+        <button type="button"><selectedcontent></selectedcontent></button>
+        <option value="">New tag…</option>
+      </select>
+      <input id="tagInput" class="tag-input" aria-label="New tag name" placeholder="Type a new tag" maxlength="80" autocomplete="off">
+      <div class="modal-actions">
+        <button class="btn" type="submit">Add tag</button>
+        <button id="tagClose" class="btn" type="button">Done</button>
+      </div>
     </form>
   </dialog>
 
