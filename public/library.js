@@ -1739,7 +1739,9 @@
 
   $('btnClearSel').addEventListener('click', () => {
     clearSelection();
-    (grid.querySelector('.vcard, .vrow') || qInput).focus({ preventScroll: true });
+    const bounds = filtersBtn.getBoundingClientRect();
+    const visibleToolbar = bounds.top >= topBar.getBoundingClientRect().bottom && bounds.bottom <= innerHeight;
+    (visibleToolbar ? filtersBtn : qInput).focus({ preventScroll: true });
   });
   bulkUndoBtn.addEventListener('click', () => changeBulkHidden(undoHiddenIds, false, bulkUndoBtn));
   bulkDismissBtn.addEventListener('click', () => {
@@ -1887,12 +1889,14 @@
   const libraryBar = document.querySelector('.library-bar');
   const barSizes = new ResizeObserver((entries) => {
     for (const { target, borderBoxSize } of entries) {
-      const property = target === topBar ? '--top-bar-height' : '--library-bar-height';
+      const property = target === topBar ? '--top-bar-height'
+        : target === libraryBar ? '--library-bar-height' : '--bulk-bar-height';
       document.documentElement.style.setProperty(property, borderBoxSize[0].blockSize + 'px');
     }
   });
   barSizes.observe(topBar, { box: 'border-box' });
   barSizes.observe(libraryBar, { box: 'border-box' });
+  barSizes.observe(bulkBar, { box: 'border-box' });
 
   readHash();
   syncControls();
