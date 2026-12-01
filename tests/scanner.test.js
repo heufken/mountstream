@@ -200,6 +200,51 @@ test('refresh reports progress and can be stopped before enumeration', { timeout
   assert.equal(library.load(cfg).scan.state, 'cancelled');
 });
 
+test('rescan overlaps file stats and finds uploads across folders', async (t) => {
+  const { cfg, abs, before } = await fixture(t);
+  fs.writeFileSync(abs('nested\\upload.mp4'), COPIED);
+  const stat = fs.promises.stat;
+  let active = 0;
+  let peak = 0;
+  t.mock.method(fs.promises, 'stat', async (...args) => {
+    peak = Math.max(peak, ++active);
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      return await stat(...args);
+    } finally {
+      active--;
+    }
+  });
+
+  const result = await scanner.start();
+  assert.equal(result.ok, true);
+  assert.equal(peak, cfg.scanThreads);
+  const catalog = library.load(cfg);
+  assert.equal(catalog.fileIndex['nested\\upload.mp4'].id, before.fileIndex[BLOCKED].id);
+  assert.equal(catalog.fileIndex['deleted.mp4'], undefined);
+});
+
+test('stopping during file stats keeps the last catalog', { timeout: 1000 }, async (t) => {
+  const { cfg, before } = await fixture(t);
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const pending = new Promise(() => {});
+  let reads = 0;
+  t.mock.method(fs.promises, 'stat', () => {
+    if (++reads === cfg.scanThreads) entered();
+    return pending;
+  });
+
+  const scan = scanner.start();
+  await started;
+  assert.equal(await scanner.stop('cancelled'), true);
+  assert.equal((await scan).state, 'cancelled');
+  assert.equal(reads, cfg.scanThreads);
+  const catalog = library.load(cfg);
+  assert.equal(catalog.scannedAt, before.scannedAt);
+  assert.deepEqual(catalog.videos, before.videos);
+});
+
 test('cached rescan only writes phase markers and final state', async (t) => {
   const { cfg, state } = await fixture(t, 70);
   assert.equal((await scanner.start()).ok, true);
