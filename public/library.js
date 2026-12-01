@@ -9,6 +9,7 @@
   const facetList = $('facetList');
   const facets = $('facets');
   const filtersBtn = $('btnFilters');
+  const filterCount = $('filterCount');
   const activeFilters = $('activeFilters');
   const resultInfo = $('resultInfo');
   const libState = $('libState');
@@ -1059,6 +1060,13 @@
     const count = activeFilters.childElementCount;
     $('btnClearFilters').disabled = count === 0;
     filtersBtn.classList.toggle('active', !facets.hidden || count > 0);
+    filterCount.hidden = count === 0;
+    if (count) {
+      filterCount.textContent = '· ' + count;
+      filtersBtn.setAttribute('aria-label', 'Filters: ' + count + ' active');
+    } else {
+      filtersBtn.removeAttribute('aria-label');
+    }
   }
 
   function renderFacets() {
@@ -1165,7 +1173,6 @@
       body.scrollTop = oldFacet?.scrollTop || 0;
     }
     facets.scrollTop = sidebarTop;
-    renderFilterChips();
     if (nextFocus) {
       nextFocus.focus({ preventScroll: true });
       const scroll = nextFocus.closest('.facet-body');
@@ -1179,7 +1186,8 @@
   }
 
   function updateInfo(ms) {
-    const text = visible.length === videos.length ? videos.length + ' videos' : visible.length + ' of ' + videos.length + ' videos';
+    const total = videos.length.toLocaleString();
+    const text = visible.length === videos.length ? total + ' videos' : visible.length.toLocaleString() + ' of ' + total + ' videos';
     if (resultInfo.textContent !== text) resultInfo.textContent = text;
     resultInfo.title = ms.toFixed(1) + ' ms';
   }

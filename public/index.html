@@ -43,6 +43,7 @@
 
   <main class="library shell">
     <h1>Library</h1>
+    <p class="library-count muted" id="resultInfo" role="status">Loading library...</p>
     <div class="library-bar">
       <div class="collections" role="group" aria-label="Collections">
         <button id="btnAll" class="btn" type="button" aria-pressed="true">All videos</button>
@@ -55,6 +56,7 @@
         </div>
       </div>
       <div class="library-tools">
+        <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters<span id="filterCount" aria-hidden="true" hidden></span></button>
         <select id="sort" class="select" aria-label="Sort videos">
           <option value="path">File order</option>
           <option value="newest">Newest</option>
@@ -80,8 +82,6 @@
       </div>
     </div>
     <div class="libinfo">
-      <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters</button>
-      <span id="resultInfo" role="status">Loading library...</span>
       <div id="activeFilters" class="active-filters" aria-label="Active filters"></div>
       <div id="bulkBar" class="bulkbar" hidden>
         <div id="bulkControls" class="bulk-actions" role="group" aria-label="Selection" hidden>
