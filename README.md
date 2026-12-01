@@ -46,7 +46,10 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   scan, previews, state-save health, logs, and the hover scrub setting.
 - If saving fails, `Quit` offers Retry, Export state, or Quit without saving.
   Closing the window leaves Archive running until pending edits are saved.
-- `Rescan` refreshes the rclone directory cache for managed mounts, then scans.
+- Archive opens the saved catalog without scanning again. If no scan has completed,
+  Archive scans when the mount is ready. **Status** shows when the library was last scanned.
+- After uploading or changing files, press **Rescan** in the toolbar. It refreshes
+  the rclone directory cache for managed mounts, then checks for changes.
   While the scan runs, the same button shows its status and lets you stop it.
   With an external mount it scans only; restart that mount to see new uploads.
   If a managed refresh fails, Status reports that the scan is using cached listings.
@@ -79,6 +82,7 @@ run `build-launcher.bat` inside `release/` and exclude local settings and runtim
 5. Start Archive and check the version in `Status`. Run `node server.js --doctor`.
 6. Rescan if the new build changes metadata or thumbnails. A rescan reuses the
    `fileIndex` cache, so unchanged files cost zero hash/ffprobe/ffmpeg calls.
+   Also rescan after changing the remote or file extensions in `config.json`.
 
 `library.json` and `state.json` are versioned JSON. Unknown fields are ignored; state is
 keyed by content ID, so moves and renames do not lose curation. Daily state backups are
@@ -117,7 +121,7 @@ provide the separate app-mode profile.
 | No thumbnails / "Previews failed" | Check the ffmpeg lines in the log. Thumbnails need a readable video; previews need a known duration. A rescan retries failures. |
 | `.ts` will not play or seek is slow | Remux starts ffmpeg at the seek point and re-encodes audio to AAC. If the codec is unsupported (for example HEVC without a decoder), use "Open in VLC". |
 | High CPU / disk use | Previews pause during playback and scans. Stop the scan or turn off `Hover scrub`. The rclone VFS cache is capped by `rcloneCacheMaxSize`. |
-| Need a clean library rebuild | Quit, move `data\library.json` aside, start Archive and rescan. Keep `state.json`: curation is keyed by content ID. |
+| Need a clean library rebuild | Quit, move `data\library.json` aside, and start Archive. Keep `state.json`: curation is keyed by content ID. |
 | Cannot read `library.json` at startup | Restore read access to `data\library.json`, then relaunch. Archive stops before scanning and leaves the existing catalog untouched. |
 | Cannot read curation state at startup | Quit, preserve the unreadable `data\state.json`, and restore a known-good state backup before restarting. Archive will not overwrite unreadable state. |
 
@@ -138,10 +142,10 @@ Manual end-to-end list: `M8-TESTS.md`.
 ## Cold-boot checklist (M8)
 
 1. Reboot, or make sure no `node.exe`, `rclone.exe`, or `X:` mount is left over.
-2. Double-click `Archive.exe` once. One window opens and shows scan progress until the library is ready.
+2. Double-click `Archive.exe` once. One window opens and shows the saved catalog, if present.
 3. `Status` shows build `0.8.4-m8`, a live log, and no unexpected error.
-4. The library count updates when the startup scan finishes, without pressing `Rescan`.
-   Search returns results in well under a second.
+4. With no completed catalog, the startup scan runs and the library updates without pressing `Rescan`.
+   With a completed catalog, no scan starts. Search returns results in well under a second.
 5. Play an MP4 and a `.ts`; seek both; close and reopen to check resume and seen.
 6. Favorite, tag, and hide a video; quit; relaunch; the changes persist.
 7. `Rescan`: progress appears, Stop works, and an immediate second rescan performs no

@@ -152,7 +152,7 @@
     const announcement = label === 'Rescan' ? '' : label;
     if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
     scanStop.hidden = !busy || stopping || !!scanRequest;
-    rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label : 'Rescan library';
+    rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label : 'Check for new or changed files';
     rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
     if (stopped || stopping || scanRequest) rescanBtn.setAttribute('aria-disabled', 'true');

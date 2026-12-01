@@ -324,7 +324,7 @@ async function onRequest(req, res) {
   }
 }
 
-function handleRequest(req, res) {
+async function handleRequest(req, res) {
   applySecurityHeaders(res);
 
   if (!auth.hostOk(req, cfg.port)) return sendText(res, 403, 'Forbidden');
@@ -377,7 +377,13 @@ function handleRequest(req, res) {
 
   if (p === '/api/rescan') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
+    if (!shuttingDown && (state.mount.state === 'idle' || state.mount.state === 'starting')) {
+      await mount.start();
+    }
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
+    if (state.mount.state !== 'mounted' && state.mount.state !== 'external') {
+      return sendJson(res, 503, { error: 'Library mount is unavailable' });
+    }
     if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
     sendJson(res, 202, { ok: true, started: true });
     scanner.start({ refresh: true })
@@ -490,7 +496,7 @@ async function shutdown(reason) {
   process.exit(0);
 }
 
-// Mount then scan. Failures set the same status states the UI already renders,
+// Mount, then scan only if no completed catalog exists. Failures use UI status states,
 // so a rejected start never leaves the chip on "Starting..." forever.
 async function boot() {
   try {
@@ -506,7 +512,7 @@ async function boot() {
   }
   if (shuttingDown || state.mount.state === 'error') return;
   try {
-    await scanner.start();
+    if (!scanner.getLibrary().scannedAt) await scanner.start();
   } catch (e) {
     if (state.scan.state !== 'error') {
       state.scan.state = 'error';
