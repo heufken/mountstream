@@ -485,7 +485,7 @@ body.player-open { overflow: hidden; }
 .player-details[open] > summary .icon, .player-technical[open] > summary .icon { rotate: 180deg; }
 .player-overview { margin: 6px 4px; color: var(--fg); font-weight: 550; font-variant-numeric: tabular-nums; }
 .player-file-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; }
-.player-file-actions .btn { min-height: 32px; }
+.player-file-actions .btn { display: inline-flex; align-items: center; min-height: 32px; }
 .player-technical { margin-top: 6px; border-top: 1px solid var(--line); }
 .player-details-body { padding: 4px 4px 10px; }
 .player-paths-label { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }

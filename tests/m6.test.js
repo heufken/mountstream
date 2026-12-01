@@ -105,6 +105,7 @@ test('media serves byte ranges and rejects unsatisfiable ones', async (t) => {
   const full = await fetch(srv.base + '/media/' + ID);
   assert.equal(full.status, 200);
   assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.equal(full.headers.get('content-disposition'), null, 'normal playback stays inline');
   assert.equal((await full.arrayBuffer()).byteLength, 1000);
 
   const part = await fetch(srv.base + '/media/' + ID, { headers: { Range: 'bytes=100-199' } });
@@ -152,6 +153,51 @@ test('media selects an encoded copy across catalog reordering and rejects a remo
   const defaultCopy = await fetch(srv.base + '/media/' + ID);
   assert.equal(defaultCopy.status, 200);
   assert.equal(await defaultCopy.text(), 'second');
+});
+
+test('downloads the exact original copy with a UTF-8 filename and byte ranges', async (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  const name = "Café + 100% (director's cut).ts";
+  const copy = path.join('copies', name);
+  const body = Buffer.from([0x47, 0xff, 0x00, 0x13, 0x80]);
+  fs.mkdirSync(path.join(tmp.dir, 'copies'));
+  fs.writeFileSync(path.join(tmp.dir, copy), body);
+  fs.writeFileSync(path.join(tmp.dir, 'other.ts'), Buffer.alloc(body.length));
+  const video = videoFor(tmp.dir, 'other.ts', 'ts');
+  video.paths.push(...videoFor(tmp.dir, copy, 'ts').paths);
+  const srv = await httpServer((req, res, url) => media.serve(req, res, url, ID));
+  t.after(() => srv.close());
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+  const url = srv.base + '/media/' + ID + '?download=1&copy=' + encodeURIComponent(copy);
+  const disposition = "attachment; filename*=UTF-8''Caf%C3%A9%20%2B%20100%25%20%28director%27s%20cut%29.ts";
+
+  const full = await fetch(url);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-disposition'), disposition);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), body);
+
+  const head = await fetch(url, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-disposition'), disposition);
+  assert.equal(head.headers.get('content-length'), String(body.length));
+  assert.equal(await head.text(), '');
+
+  const part = await fetch(url, { headers: { Range: 'bytes=2-' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-disposition'), disposition);
+  assert.equal(part.headers.get('content-range'), 'bytes 2-4/5');
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), body.subarray(2));
+
+  const bad = await fetch(url, { headers: { Range: 'bytes=5-' } });
+  assert.equal(bad.status, 416);
+  assert.equal(bad.headers.get('content-disposition'), null);
+
+  fs.unlinkSync(path.join(tmp.dir, copy));
+  const missing = await fetch(url);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('content-disposition'), null);
+  assert.match((await missing.json()).error, /Rescan/);
 });
 
 test('remuxArgs copies video and encodes audio to AAC', () => {

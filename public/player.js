@@ -40,6 +40,7 @@
   let upNextEnd = null;
   let revealBtn = null;
   let vlcBtn = null;
+  let downloadLink = null;
   let volEl = null;
   let autoEl = null;
   let noteEl = null;
@@ -258,7 +259,9 @@
     details.append(disclosure('File details'));
     overview = el('p', 'player-overview');
     const fileActions = el('div', 'player-file-actions');
-    fileActions.append(revealBtn, vlcBtn);
+    downloadLink = el('a', 'btn btn-small', 'Download original');
+    downloadLink.download = '';
+    fileActions.append(revealBtn, vlcBtn, downloadLink);
     const technical = el('details', 'player-technical');
     techBody = el('div', 'player-details-body');
     technical.append(disclosure('Technical details'), techBody);
@@ -594,6 +597,7 @@
     duration = Number(current.durationSec) || 0;
     titleEl.textContent = current.name || '(untitled)';
     queueEl.textContent = (index + 1) + ' of ' + queue.length;
+    downloadLink.href = '/media/' + current.id + '?download=1' + (copy ? '&copy=' + encodeURIComponent(copy) : '');
     const focused = document.activeElement;
     const upcoming = queue[index + 1];
     if ((focused === prevBtn && index <= 0) || ((focused === nextBtn || focused === upNextBtn) && !upcoming)) {
@@ -816,7 +820,7 @@
       root.focus();
     }
     if (e.key === 'Tab') {
-      const controls = Array.from(root.querySelectorAll('button:not(:disabled, select button), input:not(:disabled), select:not(:disabled), summary'))
+      const controls = Array.from(root.querySelectorAll('button:not(:disabled, select button), input:not(:disabled), select:not(:disabled), a[href], summary'))
         .filter((el) => el.getClientRects().length && !el.closest('details:not([open]) > :not(summary)'));
       const first = controls[0];
       const last = controls[controls.length - 1];

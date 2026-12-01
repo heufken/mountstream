@@ -48,6 +48,9 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   starts when this one ends, even with Up Next hidden. Open **File details** for a quick
   overview, file actions, and expandable **Technical details**. **Back to library** returns to
   the original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
+- In **File details**, use **Download original** to save the file without opening
+  Explorer or converting it. Archive uses the selected copy, if any. Helium
+  manages the download location and progress.
 - **Status** briefly shows mount progress and healthy outcomes, then returns to a colored icon.
   Warnings and errors stay visible where space allows. Open Status for library health
   and hover scrub. Expand **Diagnostics** or **Log** for troubleshooting.
