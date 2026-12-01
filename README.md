@@ -36,6 +36,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   The Filters button shows how many filters are active. The count under **Library** shows how many videos match.
   Use **Shelves** for Favorites, Hidden, and Duplicates. **Continue watching** starts with the last played video.
 - Switch between **Grid** and **List**. Open **View** to change thumbnail size.
+  On wide windows, the library toolbar and open Filters panel stay visible while scrolling.
 - Hover or focus a tile to favorite, mark seen, hide, or tag it. Check videos to use **Actions** in
   the library toolbar. After hiding videos, use **Undo** there to restore them.
 - Turn on thumbnail blur with **Privacy**. Press `` ` `` to cover Archive, pause playback, and exit

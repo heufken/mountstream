@@ -1858,6 +1858,17 @@
   }
   window.addEventListener('scroll', maybeMore, { passive: true });
 
+  const topBar = document.querySelector('.bar');
+  const libraryBar = document.querySelector('.library-bar');
+  const barSizes = new ResizeObserver((entries) => {
+    for (const { target, borderBoxSize } of entries) {
+      const property = target === topBar ? '--top-bar-height' : '--library-bar-height';
+      document.documentElement.style.setProperty(property, borderBoxSize[0].blockSize + 'px');
+    }
+  });
+  barSizes.observe(topBar, { box: 'border-box' });
+  barSizes.observe(libraryBar, { box: 'border-box' });
+
   readHash();
   syncControls();
   syncCollections();
