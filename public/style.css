@@ -94,8 +94,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .select::picker-icon { color: var(--mut); font-size: 17px; inline-size: 17px; block-size: 17px; line-height: 1; }
   .select option { padding: 7px 8px; border-radius: 6px; }
   .select option:is(:hover, :focus-visible) { background: var(--panel-2); }
-  .select option:checked { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
-  .select option::checkmark { order: 1; margin-left: auto; }
+  .select option:checked { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); font-weight: 650; }
+  .select option::checkmark { display: none; }
 }
 
 .library { min-width: 0; padding-block: 24px 46px; }
@@ -114,8 +114,7 @@ body:has(dialog[open]) { overflow: hidden; }
   padding: 7px 8px; border: 0; border-radius: 6px; text-align: left; font: inherit; overflow-wrap: anywhere;
   color: var(--fg); background: transparent; cursor: pointer; }
 .option:is(:hover, :focus-visible) { background: var(--panel-2); }
-.option[aria-pressed="true"] { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
-.pop-menu .option[aria-pressed="true"]::after { content: '✓' / ''; }
+.option[aria-pressed="true"] { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); font-weight: 650; }
 .option > span { margin-inline-start: auto; color: var(--mut); font-variant-numeric: tabular-nums; }
 .shelf-tags summary { padding: 7px 8px; cursor: pointer; border-radius: 6px; }
 .shelf-tags summary:hover { background: var(--panel-2); }
