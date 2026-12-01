@@ -43,8 +43,11 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
   In **Edit tags** or **Actions**, pick an existing tag or choose **New tag…** to type one.
 - Turn on thumbnail blur with **Privacy**. Press `` ` `` to cover Archive, pause playback, and exit
   PiP. Press it again to uncover.
-- Click a video to play. **Up next** follows the current results. **Back to library** returns to the
-  original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
+- Click a video to play. **Up Next** shows the next video in the current results when enabled.
+  Archive remembers whether you show it. **Autoplay next** controls whether the next video
+  starts when this one ends, even with Up Next hidden. Open **File details** for a quick
+  overview, file actions, and expandable **Technical details**. **Back to library** returns to
+  the original tile. MP4 streams directly; `.ts`/`.mkv`/`.avi` use the remux path.
 - **Status** briefly shows mount progress and healthy outcomes, then returns to a colored icon.
   Warnings and errors stay visible where space allows. Open Status for library health
   and hover scrub. Expand **Diagnostics** or **Log** for troubleshooting.
@@ -154,6 +157,10 @@ Manual end-to-end list: `M8-TESTS.md`.
 4. With no completed catalog, the startup scan runs and the library updates without pressing `Rescan`.
    With a completed catalog, no scan starts. Search returns results in well under a second.
 5. Play an MP4 and a `.ts`; seek both; close and reopen to check resume and seen.
+   While playing, drag Seek and check that the time shows the target until you release it.
+   Open Up Next, reload, and check that the panel stays open. Close it and check that
+   Autoplay next still works. Use Space to open File details and Technical details
+   without pausing. If playing a specific copy, check its path and modified date.
 6. Favorite, tag, and hide a video; quit; relaunch; the changes persist.
 7. `Rescan`: progress appears, Stop works, and an immediate second rescan performs no
    hash/ffprobe/ffmpeg work.
