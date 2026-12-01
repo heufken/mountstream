@@ -32,7 +32,7 @@ The server binds `127.0.0.1` only. The window is signed in through a launch key 
 
 ## Everyday use
 
-- Open **Filters** next to the sort control to browse by folder or tag, see live counts, or use saved views.
+- Open **Filters** at the end of the library toolbar to filter by folder or tag, see live counts, or use saved views.
   The Filters button shows how many filters are active. The count under **Library** shows how many videos match.
   Use **Shelves** for Favorites, Hidden, and Duplicates. **Continue watching** starts with the last played video.
 - Switch between **Grid** and **List**. Open **View** to change thumbnail size.

@@ -10,7 +10,6 @@
   const facets = $('facets');
   const filtersBtn = $('btnFilters');
   const filterCount = $('filterCount');
-  const activeFilters = $('activeFilters');
   const resultInfo = $('resultInfo');
   const libState = $('libState');
   const qInput = $('q');
@@ -1038,26 +1037,9 @@
     return group.key === 'ext' ? value.toUpperCase() : value;
   }
 
-  function renderFilterChips() {
-    activeFilters.replaceChildren();
-    for (const group of GROUPS) {
-      for (const value of selected[group.key]) {
-        const label = displayValue(group, value);
-        const button = document.createElement('button');
-        button.className = 'btn btn-small filter-chip';
-        button.type = 'button';
-        button.textContent = label;
-        button.setAttribute('aria-label', 'Remove ' + group.label + ' filter: ' + label);
-        button.append(icon('close'));
-        button.onclick = () => {
-          selected[group.key].delete(value);
-          apply({ push: true });
-          (activeFilters.firstElementChild || filtersBtn).focus();
-        };
-        activeFilters.append(button);
-      }
-    }
-    const count = activeFilters.childElementCount;
+  function syncFilterCount() {
+    let count = 0;
+    for (const group of GROUPS) count += selected[group.key].size;
     $('btnClearFilters').disabled = count === 0;
     filtersBtn.classList.toggle('active', !facets.hidden || count > 0);
     filterCount.hidden = count === 0;
@@ -1070,7 +1052,7 @@
   }
 
   function renderFacets() {
-    renderFilterChips();
+    syncFilterCount();
     if (facets.hidden) return;
     const sidebarTop = facets.scrollTop;
     const focus = document.activeElement;

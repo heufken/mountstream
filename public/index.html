@@ -56,7 +56,6 @@
         </div>
       </div>
       <div class="library-tools">
-        <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters<span id="filterCount" aria-hidden="true" hidden></span></button>
         <select id="sort" class="select" aria-label="Sort videos">
           <option value="path">File order</option>
           <option value="newest">Newest</option>
@@ -79,33 +78,31 @@
           <button class="option" type="button" data-density="40" aria-pressed="true">Balanced</button>
           <button class="option" type="button" data-density="65" aria-pressed="false">Compact</button>
         </div>
+        <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters<span id="filterCount" aria-hidden="true" hidden></span></button>
       </div>
     </div>
-    <div class="libinfo">
-      <div id="activeFilters" class="active-filters" aria-label="Active filters"></div>
-      <div id="bulkBar" class="bulkbar" hidden>
-        <div id="bulkControls" class="bulk-actions" role="group" aria-label="Selection" hidden>
-          <strong id="bulkCount" role="status">0 selected</strong>
-          <button id="btnBulkActions" class="btn btn-small menu-trigger" type="button" popovertarget="bulkMenu">Actions<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
-          <button id="btnClearSel" class="btn btn-small" type="button">Clear selection</button>
-          <div id="bulkMenu" class="pop-menu bulk-menu" popover aria-label="Bulk actions">
-            <button class="option" type="button" data-bulk="fav">Favorite</button>
-            <button class="option" type="button" data-bulk="unfav">Remove favorite</button>
-            <button class="option" type="button" data-bulk="seen">Mark seen</button>
-            <button class="option" type="button" data-bulk="unseen">Mark unseen</button>
-            <button class="option" type="button" data-bulk="hide">Hide</button>
-            <button class="option" type="button" data-bulk="unhide">Unhide</button>
-            <label class="bulk-tag">Tag selected videos<input id="bulkTags" class="tag-input" list="tagList" placeholder="Tag"></label>
-            <button class="option" type="button" data-bulk="tagAdd">Add tag</button>
-            <button class="option" type="button" data-bulk="tagRemove">Remove tag</button>
-          </div>
+    <div id="bulkBar" class="bulkbar" hidden>
+      <div id="bulkControls" class="bulk-actions" role="group" aria-label="Selection" hidden>
+        <strong id="bulkCount" role="status">0 selected</strong>
+        <button id="btnBulkActions" class="btn btn-small menu-trigger" type="button" popovertarget="bulkMenu">Actions<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+        <button id="btnClearSel" class="btn btn-small" type="button">Clear selection</button>
+        <div id="bulkMenu" class="pop-menu bulk-menu" popover aria-label="Bulk actions">
+          <button class="option" type="button" data-bulk="fav">Favorite</button>
+          <button class="option" type="button" data-bulk="unfav">Remove favorite</button>
+          <button class="option" type="button" data-bulk="seen">Mark seen</button>
+          <button class="option" type="button" data-bulk="unseen">Mark unseen</button>
+          <button class="option" type="button" data-bulk="hide">Hide</button>
+          <button class="option" type="button" data-bulk="unhide">Unhide</button>
+          <label class="bulk-tag">Tag selected videos<input id="bulkTags" class="tag-input" list="tagList" placeholder="Tag"></label>
+          <button class="option" type="button" data-bulk="tagAdd">Add tag</button>
+          <button class="option" type="button" data-bulk="tagRemove">Remove tag</button>
         </div>
-        <div id="bulkNotice" class="bulk-actions" hidden>
-          <span id="bulkNoticeTint" class="bulk-notice-tint" aria-hidden="true"></span>
-          <span id="bulkMessage" role="status"></span>
-          <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
-          <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
-        </div>
+      </div>
+      <div id="bulkNotice" class="bulk-actions" hidden>
+        <span id="bulkNoticeTint" class="bulk-notice-tint" aria-hidden="true"></span>
+        <span id="bulkMessage" role="status"></span>
+        <button id="btnUndoHide" class="btn btn-small" type="button" hidden>Undo</button>
+        <button id="btnDismissBulk" class="btn btn-small" type="button" aria-label="Dismiss bulk action message">Dismiss</button>
       </div>
     </div>
     <div class="layout">
