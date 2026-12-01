@@ -217,7 +217,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .vcard :is(.vacts, .vplay, .vsel) { opacity: 0; pointer-events: none; }
 .vcard:is(:focus-visible, :has(:focus-visible), .actions-open) :is(.vacts, .vsel), .vcard.selected .vsel { opacity: 1; pointer-events: auto; }
 .vcard:focus-visible .vplay { opacity: 1; }
-.vcard.selected .vthumb { outline: 2px solid var(--acc); outline-offset: 2px; }
+.vcard.selected .vthumb { outline: 2px solid var(--acc); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
   .vcard :is(.vacts, .vplay, .vsel) { transition: opacity 125ms ease; }
   .vcard:hover :is(.vacts, .vsel) { opacity: 1; pointer-events: auto; }
