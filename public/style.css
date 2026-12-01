@@ -81,7 +81,7 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 .search { display: flex; flex: 1 1 420px; max-width: 510px; align-items: center; gap: 7px; min-width: 0;
   padding: 0 8px 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--mut); }
-.search:focus-within { border-color: var(--acc); }
+.search:has(.search-input:focus) { outline: 2px solid var(--acc); outline-offset: -2px; }
 .search-input { flex: 1; min-width: 0; font: inherit; padding: 8px 0; background: transparent; color: var(--fg); border: 0; outline: 0; }
 .search-input::placeholder { color: var(--mut); }
 .search kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
