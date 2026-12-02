@@ -16,7 +16,7 @@ const media = require('./lib/media');
 const previews = require('./lib/previews');
 const { delay, probeHello, killChildren } = require('./lib/util');
 
-const VERSION = '0.8.4-m8';
+const VERSION = '0.9.0';
 const args = process.argv.slice(2);
 
 let cfg = null;

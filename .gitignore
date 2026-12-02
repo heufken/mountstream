@@ -3,6 +3,8 @@ data/
 thumbs/
 previews/
 profile/
+/rclone-cache/
+/config.json
 
 # Built launcher and packaged release copy
 Archive.exe
@@ -14,10 +16,3 @@ release/
 
 # Local temp
 *.tmp
-
-# Local design prototypes and sample media
-/Archive Redesign.html
-/archive-wireframe.html
-/archive-prototype.html
-/archive-prototype.js
-/archive-prototype-media/

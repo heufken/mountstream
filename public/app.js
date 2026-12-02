@@ -35,6 +35,8 @@
   let scanFeedbackTimer;
   let scanMotion;
   let statusMotion;
+  let scanCollapse;
+  let statusCollapse;
   let statusFeedbackTimer;
   const FEEDBACK_MS = 3500;
   const SCAN_RESULTS = {
@@ -42,11 +44,21 @@
     stalled: 'Scan stalled', error: 'Scan failed',
   };
 
+  function collapsePill(button, from) {
+    if (!from) return;
+    const to = button.offsetWidth;
+    if (from > to) {
+      return button.animate([{ width: from + 'px' }, { width: to + 'px' }],
+        { duration: 220, easing: easeOut });
+    }
+  }
+
   function setStatusPill(kind, text, brief = kind === 'ok') {
     const textChanged = statusHealth.textContent !== text;
     if (!textChanged && statusBtn.dataset.kind === kind) return;
 
     statusMotion?.cancel();
+    statusCollapse?.cancel();
     clearTimeout(statusFeedbackTimer);
     statusBtn.dataset.kind = kind;
     statusHealthDetail.dataset.kind = kind;
@@ -59,7 +71,11 @@
       statusAnnouncement.textContent = text;
     }
     statusHealth.hidden = false;
-    if (brief) statusFeedbackTimer = setTimeout(() => { statusHealth.hidden = true; }, FEEDBACK_MS);
+    if (brief) statusFeedbackTimer = setTimeout(() => {
+      const from = reducedMotion.matches ? 0 : statusBtn.offsetWidth;
+      statusHealth.hidden = true;
+      statusCollapse = collapsePill(statusBtn, from);
+    }, FEEDBACK_MS);
     statusMotion = kind === 'wait' || kind === 'warn' ? statusTint.animate(
       [{ opacity: reducedMotion.matches ? .9 : .65 }, { opacity: 1 }],
       { duration: 160, easing: easeOut },
@@ -139,7 +155,10 @@
       ? scanFeedback === SCAN_RESULTS.done ? 'check' : scanFeedback === SCAN_RESULTS.cancelled ? 'stop' : 'warning'
       : starting || busy ? 'scan-dot' : 'rescan';
     const previousLabel = scanLabel.textContent;
+    let from = 0;
     if (previousLabel !== label) {
+      scanCollapse?.cancel();
+      if (label === 'Rescan' && !stopped && !reducedMotion.matches) from = rescanBtn.offsetWidth;
       scanLabel.textContent = label;
       const href = '/icons.svg#' + glyph;
       if (scanIcon.getAttribute('href') !== href) scanIcon.setAttribute('href', href);
@@ -160,6 +179,7 @@
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
     if (stopped || stopping || scanRequest) rescanBtn.setAttribute('aria-disabled', 'true');
     else rescanBtn.removeAttribute('aria-disabled');
+    if (from) scanCollapse = collapsePill(rescanBtn, from);
   }
 
   function showScanFeedback(text) {

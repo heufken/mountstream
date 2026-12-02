@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
-test('release refresh replaces program files but keeps local settings and data', (t) => {
+test('release refresh ships repository files without tests or local data', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const put = (name, text) => {
@@ -15,21 +15,37 @@ test('release refresh replaces program files but keeps local settings and data',
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   };
-  fs.copyFileSync(path.join(__dirname, '..', 'package-release.js'), path.join(root, 'package-release.js'));
-  for (const name of ['server.js', 'Archive.cs', 'archive.ico', 'build-launcher.bat',
-    'README.md', 'PRD.md', 'M8-TESTS.md', 'lib/state.js', 'public/app.js', 'tests/scanner.test.js',
-    'config.json', 'facets.json', 'data/state.json', 'data/launch.key']) put(name, 'source ' + name);
+  for (const name of ['.gitignore', 'package-release.js', 'Archive.cs', 'archive.ico',
+    'build-launcher.bat', 'README.md', 'config.example.json', 'facets.json', 'lib', 'public']) {
+    fs.cpSync(path.join(__dirname, '..', name), path.join(root, name), { recursive: true });
+  }
+  for (const name of ['server.js', 'docs/qa/M8-TESTS.md', 'tests/scanner.test.js',
+    'lib/scanner.test.js', 'config.json', 'data/launch.key']) put(name, 'source ' + name);
   put('release/server.js', 'old server');
-  put('release/config.json', 'local config');
-  put('release/data/state.json', 'local state');
 
-  execFileSync(process.execPath, [path.join(root, 'package-release.js')]);
-  const read = (name) => fs.readFileSync(path.join(root, 'release', name), 'utf8');
+  const run = () => spawnSync(process.execPath, [path.join(root, 'package-release.js')], { encoding: 'utf8' });
+  const refresh = run();
+  assert.equal(refresh.status, 0, refresh.stderr);
+  const output = (name) => path.join(root, 'release', name);
+  const read = (name) => fs.readFileSync(output(name), 'utf8');
   assert.equal(read('server.js'), 'source server.js');
-  assert.equal(read('lib/state.js'), 'source lib/state.js');
-  assert.equal(read('tests/scanner.test.js'), 'source tests/scanner.test.js');
-  assert.equal(read('config.json'), 'local config');
-  assert.equal(read('facets.json'), 'source facets.json');
-  assert.equal(read('data/state.json'), 'local state');
-  assert.equal(fs.existsSync(path.join(root, 'release', 'data', 'launch.key')), false);
+  for (const name of ['lib/state.js', 'public/app.js', 'public/icons.svg', '.gitignore', 'config.example.json', 'facets.json']) {
+    assert.equal(read(name), fs.readFileSync(path.join(root, name), 'utf8'));
+  }
+  for (const name of ['inter-latin.woff2', 'space-grotesk-latin.woff2', 'font-license.txt']) {
+    const asset = path.join('public', name);
+    assert.deepEqual(fs.readFileSync(output(asset)), fs.readFileSync(path.join(root, asset)));
+  }
+  for (const name of ['tests', 'lib/scanner.test.js', 'docs', 'package-release.js',
+    'config.json', 'data']) assert.equal(fs.existsSync(output(name)), false, name);
+
+  for (const name of ['release.zip', 'config.json', 'data/state.json', 'public/scratch.html', 'facets.json']) {
+    put('release/' + name, 'local ' + name);
+    const refused = run();
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /outside release\/ before packaging/);
+    assert.equal(read(name), 'local ' + name);
+    if (name !== 'facets.json') fs.unlinkSync(output(name));
+    if (name === 'data/state.json') fs.rmdirSync(output('data'));
+  }
 });

@@ -1,16 +1,18 @@
 <!-- Archive · README.md · added in M1 (rewritten in M8) -->
 # Archive
 
-Local video archive for the rclone-encrypted Drive library. One icon starts a hidden
-local server, mounts `X:` read-only, scans the library, and opens a Helium app window.
+Local video archive for an rclone-mounted library. One icon starts a hidden
+local server, mounts the library read-only, scans it, and opens a Helium app window.
 No npm packages, no cloud service, no console windows.
 
-Current build: **0.8.4-m8**. Plan and history: `PRD.md`.
+Current build: **0.9.0**.
+
+This release redesigns the library and player, with new browse controls and clearer scan and status feedback.
 
 ## Requirements
 
 - Windows 10/11, Node.js 18 or newer (built with v26.12.1).
-- `rclone` on `PATH` (or set `rclonePath`), with the `gdrive-encrypted:` remote configured.
+- `rclone` on `PATH` (or set `rclonePath`), with your library remote configured.
 - `ffmpeg` and `ffprobe` on `PATH` (or set `ffmpegPath` / `ffprobePath`).
 - Helium/Chromium at `browserPath`.
 - Optional: VLC at `vlcPath` for the "Open in VLC" fallback.
@@ -18,14 +20,14 @@ Current build: **0.8.4-m8**. Plan and history: `PRD.md`.
 
 ## Install
 
-1. Keep the layout from PRD §4: `server.js`, `lib\`, `public\`, `config.json`,
-   `facets.json`, `Archive.cs`, `build-launcher.bat`, `Archive.exe`.
-2. Edit `config.json` for your paths and ports. Every setting has a default; a missing
-   key is fine. Invalid values stop startup with a clear `startup-error.log` line.
+1. In the project folder, copy `config.example.json` to `config.json` if you do not
+   already have a config file.
+2. Set `browserPath` to your browser executable. Set `remote` if your rclone remote
+   is not `gdrive-encrypted:`. If you change `driveLetter`, also set `sourceRoot` to match.
 3. Run `build-launcher.bat` once. It compiles `Archive.cs` to `Archive.exe`.
 4. Run `node server.js --doctor`. Fix every `FAIL`; `WARN` lines are usually optional.
-5. Double-click `Archive.exe`. First launch mounts `X:`, scans, and migrates old
-   thumbnails from `legacyThumbsDir` by copying them; nothing old is modified.
+5. Double-click `Archive.exe`. First launch mounts and scans the library. If you set
+   `legacyThumbsDir`, Archive copies any reusable thumbnails without modifying the originals.
 
 The server binds `127.0.0.1` only. The window is signed in through a launch key in
 `data\launch.key`; the key rotates on every server start.
@@ -76,17 +78,20 @@ hidden if needed, waits up to 60 s for `/api/hello`, focuses an existing "Archiv
 window, or opens `browserPath` with `--app` and the separate `profileDir`. Failures show
 a MessageBox and append to `data\logs\launcher.log`.
 
-From the source checkout, run `node package-release.js` to refresh `release/`.
-It leaves existing release settings and runtime data alone. Before distributing,
-run `build-launcher.bat` inside `release/` and exclude local settings and runtime data.
+## Package a release
+
+From the source checkout, run `node package-release.js` to prepare `release/`.
+Zip its contents and attach the ZIP to a GitHub Release. Do not commit `release/`.
+The ZIP excludes tests, local configuration, runtime data, and the built launcher.
+Extract the ZIP elsewhere before installing.
 
 ## Upgrade
 
 1. Press `Quit` and wait for the window to close.
 2. Copy `data\` somewhere safe. It contains `library.json`, `state.json`, backups,
    logs, and the launch key.
-3. Replace the program files: `server.js`, `lib\`, `public\`, `tests\`, `Archive.cs`,
-   `build-launcher.bat`, `README.md`, `PRD.md`. Keep your `config.json`, `facets.json`,
+3. Replace the program files: `server.js`, `lib\`, `public\`, `Archive.cs`,
+   `archive.ico`, `build-launcher.bat`, `README.md`. Keep your `config.json`, `facets.json`,
    `data\`, `thumbs\`, `previews\`, and `profile\`.
 4. Rebuild `Archive.exe` if `Archive.cs` changed.
 5. Start Archive and check the version in `Status`. Run `node server.js --doctor`.
@@ -143,20 +148,15 @@ Logs: `data\logs\archive-YYYY-MM-DD.log` (14 days kept), `launcher.log`,
 
 ## Checks
 
-```
-node server.js --doctor
-cd tests
-node --test
-cd ..
-```
+Run `node server.js --doctor` from the install folder.
 
-Manual end-to-end list: `M8-TESTS.md`.
+In the source checkout, run `node --test`.
 
-## Cold-boot checklist (M8)
+## Cold-boot checklist
 
 1. Reboot, or make sure no `node.exe`, `rclone.exe`, or `X:` mount is left over.
 2. Double-click `Archive.exe` once. One window opens and shows the saved catalog, if present.
-3. `Status` shows build `0.8.4-m8`, a live log, and no unexpected error.
+3. `Status` shows the current build, a live log, and no unexpected error.
 4. With no completed catalog, the startup scan runs and the library updates without pressing `Rescan`.
    With a completed catalog, no scan starts. Search returns results in well under a second.
 5. Play an MP4 and a `.ts`; seek both; close and reopen to check resume and seen.

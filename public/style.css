@@ -71,17 +71,23 @@ body:has(dialog[open]) { overflow: hidden; }
 .btn-small { padding: 3px 8px; font-size: 12px; }
 .btn-toggle.active { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
 .utilities > .btn, .library-tools > .btn, .bulk-actions > .btn { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.btn.icon-btn, .btn.status-pill:has(.status-health[hidden]) { width: 36px; padding: 0; justify-content: center; }
+.btn.icon-btn { width: 36px; padding: 0; justify-content: center; }
+.btn.status-pill { padding-inline: 8.5px; } /* 36px with just the icon and border */
 .menu-trigger { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .menu-trigger .icon { color: var(--mut); }
 .menu-trigger:has(~ .pop-menu:popover-open) .icon { rotate: 180deg; }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.utilities, .library-tools) > .btn { transition: scale 140ms var(--ease-out); }
-  :is(.utilities, .library-tools) > .btn:not(:disabled, [aria-disabled="true"]):active { scale: .97; }
+  :root { --control-motion: 140ms var(--ease-out); }
+  .btn, .select, .option { transition: background-color var(--control-motion), border-color var(--control-motion),
+    color var(--control-motion), scale var(--control-motion); }
+  :is(.btn, .select, .option):not(:disabled, [aria-disabled="true"]):active { scale: .97; }
+  .search > .icon, .vname, .vrow-title { transition: color var(--control-motion); }
+  .vrow { transition: background-color var(--control-motion); }
 }
 .search { display: flex; flex: 1 1 420px; max-width: 510px; align-items: center; gap: 7px; min-width: 0;
   padding: 0 8px 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--mut); }
 .search:has(.search-input:focus) { outline: 2px solid var(--acc); outline-offset: -2px; }
+.search:focus-within > .icon { color: var(--acc); }
 .search-input { flex: 1; min-width: 0; font: inherit; padding: 8px 0; background: transparent; color: var(--fg); border: 0; outline: 0; }
 .search-input::placeholder { color: var(--mut); }
 .search kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
@@ -136,11 +142,12 @@ body:has(dialog[open]) { overflow: hidden; }
   #viewMenu { position-area: bottom span-left; }
 }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.seg .btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; }
+.seg .btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0; min-height: 34px; padding: 6px 9px 4px; font-size: 13px; }
 .seg .icon { width: 14px; height: 14px; }
 .seg .btn:first-child { border-radius: 7px 0 0 7px; }
 .seg .btn:last-child { border-inline-start: 1px solid var(--line); border-radius: 0 7px 7px 0; }
-.seg .btn[aria-pressed="true"] { color: var(--acc); background: var(--panel-2); }
+.seg .btn[aria-pressed="true"] { color: var(--acc); background: var(--panel-2); border-bottom-color: var(--acc); }
 .muted { color: var(--mut); }
 .small { font-size: 11px; }
 .ctl { display: inline-flex; align-items: center; gap: 5px; }
@@ -229,6 +236,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .vcard :is(.vacts, .vplay, .vsel) { transition: opacity 125ms ease; }
   .vcard:hover :is(.vacts, .vsel) { opacity: 1; pointer-events: auto; }
   .vcard:hover .vplay { opacity: 1; }
+  .vcard:hover .vname, .vrow:hover .vrow-title { color: var(--acc); }
   @media (prefers-reduced-motion: no-preference) {
     .vcard .vplay { scale: .95; transition: opacity 125ms ease, scale 150ms var(--ease-out); }
     .vcard:is(:hover, :focus-visible) .vplay { scale: 1; }
@@ -257,13 +265,14 @@ body:has(dialog[open]) { overflow: hidden; }
   cursor: pointer; padding: 2px 0; text-transform: inherit; letter-spacing: inherit; }
 .lhead-btn:hover { color: var(--fg); }
 .vrow { padding: 6px 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius-sm);
-  cursor: pointer; transition: background .12s ease; }
-.vrow:hover { background: var(--panel); }
+  cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .vrow:hover { background: var(--panel); }
+}
 .vrow.selected { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--acc); }
 .vrow:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .vrow-thumb { width: 48px; height: 27px; border-radius: 5px; overflow: hidden; background: #000; position: relative; }
-.vrow-thumb img { width: 100%; height: 100%; object-fit: cover; display: block;
-  transition: filter .2s ease, transform .2s ease; }
+.vrow-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .vrow-thumb.noimg::after { content: attr(data-ext); position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--mut); font-size: 9px; font-weight: 700; letter-spacing: .5px; }
 .vrow-name { min-width: 0; }
@@ -278,11 +287,19 @@ body:has(dialog[open]) { overflow: hidden; }
 .vrow .vsel { margin: 0; accent-color: var(--acc); }
 
 /* Privacy blur (M7) */
-body.blur-thumbs .vthumb img, body.blur-thumbs .vrow-thumb img {
-  filter: blur(16px) saturate(.7); transform: scale(1.08); }
-body.blur-thumbs .vcard:is(:focus-visible, :has(:focus-visible)) .vthumb img { filter: none; transform: none; }
+body.blur-thumbs :is(.vthumb > img, .vrow-thumb > img, .vscrub) {
+  filter: var(--thumb-filter, blur(16px) saturate(.7)); transform: var(--thumb-transform, scale(1.08)); }
+body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
+  --thumb-filter: none; --thumb-transform: none; --thumb-reveal: 180ms;
+}
 @media (hover: hover) and (pointer: fine) {
-  body.blur-thumbs .vcard:hover .vthumb img, body.blur-thumbs .vrow:hover .vrow-thumb img { filter: none; transform: none; }
+  body.blur-thumbs :is(.vcard, .vrow):hover { --thumb-filter: none; --thumb-transform: none; --thumb-reveal: 180ms; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Ease the reveal, but reapply blur immediately when hover or focus ends. */
+  body.blur-thumbs :is(.vthumb > img, .vrow-thumb > img, .vscrub) {
+    transition: filter var(--thumb-reveal, 0ms) var(--ease-out), transform var(--thumb-reveal, 0ms) var(--ease-out);
+  }
 }
 
 /* Privacy cover (M7) */
@@ -419,7 +436,6 @@ body.blur-thumbs .vcard:is(:focus-visible, :has(:focus-visible)) .vthumb img { f
 @media (max-width: 560px) {
   .utilities { gap: 5px; }
   #chkBlur span { display: none; }
-  .btn.status-pill { width: 36px; padding: 0; justify-content: center; }
   .status-health { display: none; }
   .library-tools { gap: 5px; }
   .collections { gap: 12px; }
