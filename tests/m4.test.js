@@ -179,25 +179,31 @@ test('facet rules derive source, series, folder, ext and year', () => {
   assert.equal(dateCode.year, null);
 });
 
-test('decorate copies videos instead of mutating the library', () => {
+test('decorate uses local facet rules only while the file exists', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-m4-'));
   try {
-    fs.writeFileSync(path.join(dir, 'facets.json'), JSON.stringify({
-      sources: [{ name: 'Workshop', pattern: '^workshop\\s*-\\s*' }],
-      stripPrefixes: ['^workshop\\s*-\\s*'],
-    }));
+    const file = path.join(dir, 'facets.json');
+    const cfg = { root: dir };
     const original = {
       name: 'Workshop - Thing',
       paths: [{ rel: 'clips\\thing.mp4', ext: 'mp4', mtimeMs: 0 }],
     };
-    const out = F.decorate({ root: dir }, [original]);
-    assert.notEqual(out[0], original);
-    assert.equal(out[0].source, 'Workshop');
-    assert.equal(out[0].series, 'thing');
+    const defaults = F.decorate(cfg, [original])[0];
+    assert.equal(defaults.source, 'Other');
+    assert.equal(defaults.series, 'workshop - thing');
+    assert.deepEqual(defaults.folders, ['clips']);
+    assert.equal(defaults.ext, 'mp4');
+    fs.copyFileSync(path.join(__dirname, '..', 'facets.example.json'), file);
+    const [out] = F.decorate(cfg, [original]);
+    assert.notEqual(out, original);
+    assert.equal(out.source, 'Workshop');
+    assert.equal(out.series, 'thing');
     assert.equal(original.source, undefined);
+    fs.unlinkSync(file);
+    assert.deepEqual(F.decorate(cfg, [original])[0], defaults);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -42,6 +42,10 @@ compiler from .net framework 4.x. vlc is optional.
 turn on **hover scrub** in **status** to preview cards. the preview cache keeps
 up to 64 mib on disk and evicts the least recently used previews first.
 
+folder, year, and extension filters work without setup. for custom source and
+series rules, copy [`facets.example.json`](facets.example.json) to `facets.json`
+and edit it. `facets.json` stays local and is not included in release zips.
+
 <details>
 <summary>optional video disk cache</summary>
 

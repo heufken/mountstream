@@ -1,0 +1,8 @@
+{
+  "sources": [
+    { "name": "Workshop", "pattern": "^workshop\\s*-\\s*" }
+  ],
+  "series": [],
+  "stripPrefixes": ["^workshop\\s*-\\s*"],
+  "stripSuffixes": []
+}

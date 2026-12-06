@@ -5,6 +5,7 @@ previews/
 profile/
 /rclone-cache/
 /config.json
+/facets.json
 
 # Built launcher and packaged release copy
 Archive.exe

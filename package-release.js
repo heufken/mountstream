@@ -7,7 +7,7 @@ const release = path.join(__dirname, 'release');
 const dirs = ['lib', 'public'];
 const files = new Set([
   '.gitignore', 'Archive.cs', 'archive.ico', 'build-launcher.bat', 'README.md',
-  'config.example.json', 'facets.json', 'server.js',
+  'config.example.json', 'facets.example.json', 'server.js',
   ...['auth', 'config', 'doctor', 'facets', 'library', 'log', 'media', 'mount',
     'previews', 'scanner', 'state', 'util'].map((name) => path.join('lib', name + '.js')),
   ...['app.js', 'icons.svg', 'index.html', 'library.js', 'player.js', 'search.js', 'style.css',
@@ -29,8 +29,7 @@ for (const dir of ['', ...dirs]) {
   for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
     const name = path.join(dir, entry.name);
     if (entry.isDirectory() && dirs.includes(name)) continue;
-    if (entry.isFile() && files.has(name) && (name !== 'facets.json' ||
-      fs.readFileSync(path.join(release, name)).equals(fs.readFileSync(path.join(__dirname, name))))) continue;
+    if (entry.isFile() && files.has(name)) continue;
     throw new Error('Move ' + path.join('release', name) + ' outside release/ before packaging.');
   }
 }
