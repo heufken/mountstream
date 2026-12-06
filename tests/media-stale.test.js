@@ -28,7 +28,7 @@ test('stale copies are skipped and unavailable media and previews ask for a resc
       rel: path.basename(file), ext: 'mp4', mtimeMs: Math.round(fs.statSync(file).mtimeMs),
     })),
   };
-  const cfg = { sourceRoot: root, previewsDir: path.join(root, 'previews') };
+  const cfg = { sourceRoot: root, previewsDir: path.join(root, 'previews'), hoverScrub: true };
   const library = () => ({ videos: { [ID]: video } });
   media.init(cfg, library);
   previews.init(cfg, library);
@@ -51,6 +51,7 @@ test('stale copies are skipped and unavailable media and previews ask for a resc
   await media.serve({ method: 'HEAD', headers: {} }, res, new URL('http://127.0.0.1/media/' + ID), ID);
   assert.equal(status, 404);
   assert.match(body.error, /Rescan/);
-  await assert.rejects(previews.generate(video), /Rescan/);
-  assert.equal(previews.has(ID), false);
+  assert.equal(await previews.request(ID), false);
+  assert.match(previews.status().detail, /Rescan/);
+  assert.deepEqual(fs.readdirSync(cfg.previewsDir), []);
 });

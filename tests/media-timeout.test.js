@@ -43,7 +43,7 @@ test('a stalled preferred copy times out and falls back without blocking JavaScr
   await setImmediate();
 });
 
-test('stopping previews aborts a pending source-root check without replacing stopped status', { timeout: 1000 }, async (t) => {
+test('cancelling a preview aborts a pending mounted file lookup', { timeout: 1000 }, async (t) => {
   let lookups = 0;
   mockStat(t, () => {
     lookups++;
@@ -51,10 +51,15 @@ test('stopping previews aborts a pending source-root check without replacing sto
   });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-preview-abort-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  previews.init({ sourceRoot: root, previewsDir: path.join(root, 'previews'), hoverScrub: true });
-  const job = previews.start();
-  previews.stop('disabled');
-  await job;
+  const id = '0123456789abcdef';
+  const videos = { [id]: { id, size: 1, durationSec: 10, paths: [{ rel: 'stall.mp4' }] } };
+  const cfg = { sourceRoot: root, previewsDir: path.join(root, 'previews'), hoverScrub: true };
+  media.init(cfg);
+  previews.init(cfg, () => ({ videos }));
+  const job = previews.request(id);
+  await setImmediate();
   assert.equal(lookups, 1);
-  assert.equal(previews.status().state, 'off');
+  await previews.cancel();
+  assert.equal(await job, false);
+  assert.deepEqual(fs.readdirSync(cfg.previewsDir), []);
 });

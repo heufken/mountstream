@@ -111,11 +111,11 @@
   let prefs = {};
   let privacyDefaults = { blurThumbsByDefault: false };
   let previewsInfo = null;
-  let previewFrames = 6;
   let view = 'grid';
   let density = 40;
   let blur = false;
   let hoverScrub = false;
+  let scrub = null;
   let viewFromHash = false;
 
   function randomSeed() {
@@ -277,46 +277,99 @@
     return btn;
   }
 
-  function attachScrub(thumb, video) {
-    const scrub = document.createElement('div');
-    scrub.className = 'vscrub';
-    thumb.append(scrub);
-    let tried = false;
-    let loaded = false;
-    let retryAt = 0;
-    const ensure = () => {
-      if (tried || Date.now() < retryAt) return;
-      tried = true;
-      const img = new Image();
-      img.onload = () => {
-        loaded = true;
-        scrub.style.backgroundImage = 'url("/preview/' + video.id + '.jpg")';
-        scrub.dataset.ready = '1';
-      };
-      img.onerror = () => {
-        tried = false;
-        retryAt = Date.now() + 5000;
-      };
-      img.src = '/preview/' + video.id + '.jpg';
-    };
-    thumb.addEventListener('pointerenter', () => {
-      if (hoverScrub) ensure();
-    });
-    thumb.addEventListener('pointermove', (e) => {
-      if (!hoverScrub) return;
-      ensure();
-      if (!loaded) return;
-      const rect = thumb.getBoundingClientRect();
-      if (!rect.width) return;
-      const n = Math.max(2, previewFrames || 6);
-      const frac = Math.min(0.999, Math.max(0, (e.clientX - rect.left) / rect.width));
-      const frame = Math.min(n - 1, Math.floor(frac * n));
-      scrub.style.backgroundSize = (n * 100) + '% 100%';
-      scrub.style.backgroundPosition = (n > 1 ? (frame / (n - 1)) * 100 : 0) + '% 0';
-      thumb.classList.add('scrubbing');
-    });
-    thumb.addEventListener('pointerleave', () => thumb.classList.remove('scrubbing'));
+  function resetScrub() {
+    if (!scrub) return;
+    clearTimeout(scrub.timer);
+    scrub.thumb.classList.remove('scrubbing');
+    scrub.strip?.remove();
+    scrub.cue?.remove();
+    scrub = null;
   }
+
+  function scrubAllowed() {
+    return hoverScrub && !document.hidden && !document.body.matches('.privacy-on, .player-open');
+  }
+
+  function showScrubFrame(run) {
+    const rect = run.thumb.getBoundingClientRect();
+    if (!rect.width) return;
+    const frac = Math.min(0.999, Math.max(0, (run.x - rect.left) / rect.width));
+    const frame = Math.floor(frac * run.frames);
+    if (frame === run.frame) return;
+    run.frame = frame;
+    run.img.style.transform = 'translateX(' + (-100 * frame / run.frames) + '%)';
+  }
+
+  function loadScrub(run, mayGenerate) {
+    const current = () => scrub === run && scrubAllowed();
+    if (!current()) return;
+    const img = new Image();
+    img.alt = '';
+    img.decoding = 'async';
+    img.onload = () => {
+      if (!current()) return;
+      const strip = document.createElement('div');
+      strip.className = 'vscrub';
+      strip.append(img);
+      run.img = img;
+      run.strip = strip;
+      // Cached strips can have a different number of 16:9 tiles.
+      run.frames = Math.round(img.naturalWidth * 9 / (img.naturalHeight * 16));
+      img.style.width = (run.frames * 100) + '%';
+      showScrubFrame(run);
+      run.thumb.append(strip);
+      run.thumb.classList.add('scrubbing');
+    };
+    if (mayGenerate) img.onerror = () => {
+      if (!current()) return;
+      run.timer = setTimeout(async () => {
+        if (!current()) return;
+        run.timer = setTimeout(() => {
+          if (!current()) return;
+          const cue = document.createElement('span');
+          cue.className = 'badge vscrub-pending';
+          cue.setAttribute('role', 'status');
+          cue.textContent = 'Preparing preview…';
+          run.cue = cue;
+          run.thumb.append(cue);
+        }, 300);
+        try {
+          const res = await fetch('/api/previews/' + run.id, {
+            method: 'POST',
+            headers: { 'X-Archive': '1' },
+          });
+          if (res.ok) loadScrub(run, false);
+        } catch (_) { /* keep the thumbnail */ } finally {
+          clearTimeout(run.timer);
+          run.cue?.remove();
+        }
+      }, Math.max(0, 700 - (performance.now() - run.started)));
+    };
+    // A reused decoded image would bypass the server's recency update.
+    img.src = '/preview/' + run.id + '.jpg?t=' + (performance.timeOrigin + run.started) + (mayGenerate ? '' : '-ready');
+  }
+
+  grid.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' || e.buttons || !scrubAllowed()) return;
+    const thumb = e.target.closest('.vthumb');
+    if (thumb !== scrub?.thumb) {
+      resetScrub();
+      if (!thumb) return;
+      const run = { thumb, id: thumb.closest('.vcard').dataset.id, x: e.clientX, started: performance.now() };
+      scrub = run;
+      run.timer = setTimeout(() => loadScrub(run, true), 150);
+    } else {
+      scrub.x = e.clientX;
+      if (scrub.img) showScrubFrame(scrub);
+    }
+  });
+  grid.addEventListener('pointerout', (e) => {
+    if (scrub && !scrub.thumb.contains(e.relatedTarget)) resetScrub();
+  });
+  grid.addEventListener('pointerdown', resetScrub);
+  grid.addEventListener('pointercancel', resetScrub);
+  window.addEventListener('scroll', resetScrub, { capture: true, passive: true });
+  window.addEventListener('blur', resetScrub);
 
   function cell(cls, text) {
     const span = document.createElement('span');
@@ -503,7 +556,6 @@
     if (video.height) addBadge(badges, 'res', video.height + 'p');
     if (paths.length > 1) addBadge(badges, 'copies', '×' + paths.length);
     if (badges.childElementCount) thumb.append(badges);
-    attachScrub(thumb, video);
     syncProgress(thumb, video);
     const play = document.createElement('span');
     play.className = 'vplay';
@@ -1029,6 +1081,7 @@
     const focused = document.activeElement;
     const depth = keepDepth ? Math.max(renderPos, CHUNK) : CHUNK;
     closeCardActions();
+    resetScrub();
     grid.textContent = '';
     grid.className = view === 'list' ? 'grid list' : 'grid';
     applyDensity();
@@ -1265,10 +1318,7 @@
       if (!res.ok) return;
       const s = await res.json();
       if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);
-      if (s.previews) {
-        previewsInfo = s.previews;
-        if (Number(s.previews.frames) >= 2) previewFrames = Number(s.previews.frames);
-      }
+      if (s.previews) previewsInfo = s.previews;
     } catch (_) { /* defaults are enough */ }
   }
 
@@ -1279,12 +1329,9 @@
       previewState.removeAttribute('title');
       return;
     }
-    if (p.state === 'running') previewState.textContent = 'Previews ' + p.done + ' / ' + p.total;
-    else if (p.state === 'waiting') previewState.textContent = 'Previews waiting';
-    else if (p.state === 'done') previewState.textContent = 'Previews ready' + (p.failed ? ' (' + p.failed + ' failed)' : '');
+    if (p.state === 'running') previewState.textContent = 'Generating preview…';
     else if (p.state === 'error') previewState.textContent = 'Previews failed';
-    else if (p.state === 'stopped') previewState.textContent = 'Previews stopped';
-    else previewState.textContent = 'Previews idle';
+    else previewState.textContent = 'Previews on demand';
     if (p.detail) previewState.title = p.detail;
     else previewState.removeAttribute('title');
   }
@@ -1559,9 +1606,7 @@
 
   scrubEl.addEventListener('change', () => {
     hoverScrub = scrubEl.checked;
-    if (!hoverScrub) {
-      for (const el of grid.querySelectorAll('.vthumb.scrubbing')) el.classList.remove('scrubbing');
-    }
+    if (!hoverScrub) resetScrub();
     savePrefs({ hoverScrub });
     setPreviewEnabled(hoverScrub);
   });
@@ -1588,7 +1633,6 @@
     if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);
     if (s.previews) {
       previewsInfo = s.previews;
-      if (Number(s.previews.frames) >= 2) previewFrames = Number(s.previews.frames);
       renderPreviewState(s.previews);
     }
     wantedLibraryRevision = Math.max(wantedLibraryRevision, s.libraryRevision || 0);

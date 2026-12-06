@@ -7,12 +7,16 @@ const cp = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const timers = require('node:timers/promises');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 
 const media = require('../lib/media');
 const previews = require('../lib/previews');
 
 const ID = '0123456789abcdef';
+const OTHER = '1111111111111111';
+const THIRD = '2222222222222222';
+const MiB = 1024 * 1024;
 
 function tempRoot() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-m7-'));
@@ -21,46 +25,21 @@ function tempRoot() {
     cfg: {
       sourceRoot: dir,
       previewsDir: path.join(dir, 'previews'),
+      thumbsDir: path.join(dir, 'thumbs'),
       ffmpegPath: 'ffmpeg',
-      ffprobePath: 'ffprobe',
-      thumbWidth: 80,
-      previewFrames: 6,
+      hoverScrub: true,
     },
     cleanup() { fs.rmSync(dir, { recursive: true, force: true }); },
   };
 }
 
-function previewJob(t, shouldWait = () => false) {
-  const tmp = tempRoot();
-  t.after(() => {
-    previews.stop('shutdown');
-    tmp.cleanup();
-  });
-  const cfg = { ...tmp.cfg, hoverScrub: true };
-  let videos;
-  previews.init(cfg, () => ({ videos }), { shouldWait });
-  return {
-    cfg,
-    setVideo(id) { videos = { [id]: { id, durationSec: 2 } }; },
-  };
+function seedSprite(cfg, id, size, usedAt) {
+  const file = path.join(cfg.previewsDir, id + '.jpg');
+  fs.closeSync(fs.openSync(file, 'w'));
+  fs.truncateSync(file, size);
+  fs.utimesSync(file, usedAt, usedAt);
+  return file;
 }
-
-test('spriteArgs builds one horizontal strip of evenly spaced frames', () => {
-  const args = previews.spriteArgs({ previewFrames: 6, thumbWidth: 480 }, 'X:\\a.mp4', 600, 'out.jpg');
-  const line = args.join(' ');
-  assert.equal((line.match(/-ss /g) || []).length, 6);
-  assert.equal((line.match(/-i /g) || []).length, 6);
-  assert.match(line, /hstack=inputs=6/);
-  assert.match(line, /scale=480:270:force_original_aspect_ratio=decrease/);
-  assert.match(line, /-frames:v 1/);
-  assert.equal(args[args.length - 1], 'out.jpg');
-});
-
-test('preview frame count is clamped', () => {
-  assert.equal(previews.framesFor({ previewFrames: 1 }), 2);
-  assert.equal(previews.framesFor({ previewFrames: 99 }), 12);
-  assert.equal(previews.framesFor({}), 6);
-});
 
 test('reveal and VLC resolve the exact catalog copy', async (t) => {
   if (process.platform !== 'win32') {
@@ -125,144 +104,123 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
   assert.equal(calls.length, 2);
 });
 
-test('generate writes a six-frame JPEG strip from the library path', async (t) => {
+test('hover sandwiches the local thumbnail between two keyframes and evicts at the cap', async (t) => {
   const ffmpeg = cp.spawnSync('ffmpeg', ['-version'], { windowsHide: true });
   if (ffmpeg.status !== 0) {
     t.skip('ffmpeg not available');
     return;
   }
-  const ffprobe = cp.spawnSync('ffprobe', ['-version'], { windowsHide: true });
-  if (ffprobe.status !== 0) {
-    t.skip('ffprobe not available');
-    return;
-  }
-
   const tmp = tempRoot();
   t.after(tmp.cleanup);
   const sample = path.join(tmp.dir, 'sample.mp4');
+  const colors = ['red', 'green', 'blue'];
+  const marks = colors.map((color, i) =>
+    `drawbox=w=iw:h=ih:c=${color}:t=fill:enable='eq(n,${i * 20})'`).filter((_, i) => i !== 1).join(',');
   const gen = cp.spawnSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error',
-    '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25',
-    '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', sample,
+    '-f', 'lavfi', '-i', 'color=c=black:s=160x90:r=10:d=6', '-vf', marks,
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '20', '-sc_threshold', '0', '-bf', '0', sample,
   ], { windowsHide: true });
   assert.equal(gen.status, 0, String(gen.stderr));
+  fs.mkdirSync(tmp.cfg.thumbsDir);
+  const thumb = cp.spawnSync('ffmpeg', [
+    '-v', 'error', '-f', 'lavfi', '-i', 'color=green:s=96x96:d=1',
+    '-frames:v', '1', path.join(tmp.cfg.thumbsDir, ID + '.jpg'),
+  ], { windowsHide: true });
+  assert.equal(thumb.status, 0, String(thumb.stderr));
 
   const stats = fs.statSync(sample);
   const video = {
-    id: ID, name: 'sample', durationSec: 2, size: stats.size,
+    id: ID, name: 'sample', durationSec: 6, size: stats.size,
     paths: [{ rel: 'sample.mp4', ext: 'mp4', mtimeMs: Math.round(stats.mtimeMs) }],
   };
-  const library = () => ({ videos: { [ID]: video } });
+  const noThumb = { ...video, id: '3333333333333333' };
+  const library = () => ({ videos: { [ID]: video, [noThumb.id]: noThumb } });
   media.init(tmp.cfg, library);
   previews.init(tmp.cfg, library);
-  assert.equal(previews.has(ID), false);
+  const older = seedSprite(tmp.cfg, OTHER, 32 * MiB, new Date('2025-01-01'));
+  const newer = seedSprite(tmp.cfg, THIRD, 32 * MiB, new Date('2025-01-02'));
+  previews.init(tmp.cfg, library);
+  previews.touch(OTHER);
 
-  assert.equal(await previews.generate(video), true);
-  assert.equal(previews.has(ID), true);
-  assert.equal(await previews.generate(video), false, 'existing sprite is not regenerated');
-
-  const file = path.join(tmp.cfg.previewsDir, ID + '.jpg');
-  assert.ok(fs.statSync(file).size > 1000, 'expected a non-trivial JPEG');
-  const probe = cp.spawnSync('ffprobe', [
-    '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file,
-  ], { windowsHide: true, encoding: 'utf8' });
-  assert.equal(probe.status, 0, String(probe.stderr));
-  assert.equal(probe.stdout.trim(), '480,46');
-});
-
-test('starts after a snapshot coalesce into one pass over the newest catalog', { timeout: 2000 }, async (t) => {
-  const { setVideo } = previewJob(t);
-  const newest = '2222222222222222';
-  const checked = [];
-  const starts = [];
-  t.mock.method(media, 'resolvePath', async (video) => {
-    checked.push(video.id);
-    if (video.id === ID) {
-      setVideo('1111111111111111');
-      starts.push(previews.start());
-      setVideo(newest);
-      starts.push(previews.start());
-    }
-    return null;
-  });
-
-  setVideo(ID);
-  const job = previews.start();
-  await job;
-  assert.equal(starts.length, 2);
-  for (const start of starts) assert.equal(start, job);
-  assert.deepEqual(checked, [ID, newest]);
-  assert.equal(previews.status().failed, 1);
-
-  const retry = previews.start();
-  assert.equal(previews.start(), retry, 'starts before the snapshot share one batch');
-  await retry;
-  assert.deepEqual(checked, [ID, newest, newest]);
-});
-
-test('playback starting during source resolution defers and revalidates the same item', { timeout: 2000 }, async (t) => {
-  let busy = false;
-  const { setVideo } = previewJob(t, () => busy);
-  const checked = [];
-  t.mock.method(media, 'resolvePath', async (video) => {
-    checked.push(video.id);
-    if (checked.length > 1) return { file: 'fresh.mp4' };
-    await Promise.resolve();
-    busy = true;
-    return { file: 'old.mp4' };
-  });
-  const spawn = t.mock.method(cp, 'spawn', () => { throw new Error('test ffmpeg failure'); });
-  const waits = [];
-  t.mock.method(timers, 'setTimeout', async () => {
-    waits.push([previews.status().state, spawn.mock.callCount()]);
-    busy = false;
-  });
-
-  setVideo(ID);
-  await previews.start();
-  assert.deepEqual(waits, [['waiting', 0]]);
-  assert.deepEqual(checked, [ID, ID]);
-  assert.equal(spawn.mock.callCount(), 1);
-  assert.ok(spawn.mock.calls[0].arguments[1].includes('fresh.mp4'));
-});
-
-test('stop drops queued work while waiting and reenable can start before abort settles', { timeout: 2000 }, async (t) => {
-  let busy = false;
-  let notifyWaiting;
-  const { cfg, setVideo } = previewJob(t, () => {
-    if (busy) notifyWaiting();
-    return busy;
-  });
-  const newest = '2222222222222222';
-  const checked = [];
-  t.mock.method(media, 'resolvePath', async (video) => {
-    checked.push(video.id);
-    if (video.id !== ID) return null;
-    busy = true;
-    return { file: 'old.mp4' };
-  });
-  const spawn = t.mock.method(cp, 'spawn', () => { throw new Error('unexpected ffmpeg'); });
-
-  for (const reason of ['shutdown', 'disabled']) {
-    busy = false;
-    setVideo(ID);
-    const waiting = new Promise((resolve) => { notifyWaiting = resolve; });
-    const job = previews.start();
-    await waiting;
-    assert.equal(previews.status().state, 'waiting');
-    setVideo(newest);
-    previews.start();
-    if (reason === 'disabled') cfg.hoverScrub = false;
-    previews.stop(reason);
-    assert.equal(previews.status().state, reason === 'disabled' ? 'off' : 'stopped');
-    if (reason === 'disabled') {
-      cfg.hoverScrub = true;
-      busy = false;
-      assert.equal(previews.start(), job);
-    }
-    await job;
-    assert.deepEqual(checked, reason === 'disabled' ? [ID, ID, newest] : [ID]);
+  const cached = path.join(tmp.cfg.previewsDir, ID + '.jpg');
+  const job = previews.request(ID);
+  assert.equal(previews.request(ID), job);
+  assert.equal(await job, true);
+  assert.ok(fs.existsSync(older));
+  assert.equal(fs.existsSync(newer), false);
+  assert.ok(fs.statSync(older).size + fs.statSync(cached).size <= 64 * MiB);
+  assert.equal(previews.request(ID), true, 'the next hover can reuse the published sprite');
+  // The source only has red and blue keyframes. Green must come from the thumbnail.
+  const decoded = cp.spawnSync('ffmpeg', [
+    '-v', 'error', '-i', cached, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
+  ], { windowsHide: true });
+  assert.equal(decoded.status, 0, String(decoded.stderr));
+  const width = 576;
+  assert.equal(decoded.stdout.length, width * 108 * 3);
+  for (const [i, color] of colors.entries()) {
+    const offset = (54 * width + 96 + i * 192) * 3;
+    const channels = decoded.stdout.subarray(offset, offset + 3);
+    const others = channels.filter((_, channel) => channel !== i);
+    assert.ok(channels[i] > Math.max(...others) + 50, `expected ${color} tile, got RGB ${channels.join(',')}`);
   }
-  assert.equal(spawn.mock.callCount(), 0);
+  assert.equal(await previews.request(noThumb.id), true, 'a missing thumbnail does not prevent generation');
+});
+
+test('startup prunes abandoned preview files and trims only preview sprites', (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  fs.mkdirSync(tmp.cfg.previewsDir);
+  const older = seedSprite(tmp.cfg, ID, 40 * MiB, new Date('2025-01-01'));
+  const newer = seedSprite(tmp.cfg, OTHER, 40 * MiB, new Date('2025-01-02'));
+  const abandoned = newer + '.123.tmp.jpg';
+  const abandonedSample = newer + '.123.2.tmp.png';
+  fs.writeFileSync(abandonedSample, 'partially written');
+  const unrelated = path.join(tmp.cfg.previewsDir, 'notes.txt');
+  fs.writeFileSync(abandoned, 'partially written');
+  fs.writeFileSync(unrelated, 'keep');
+  previews.init(tmp.cfg, () => ({ videos: {} }));
+  assert.equal(fs.existsSync(older), false);
+  assert.equal(fs.existsSync(abandoned), false);
+  assert.equal(fs.existsSync(abandonedSample), false);
+  assert.equal(fs.statSync(newer).size, 40 * MiB);
+  assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep');
+});
+
+test('hover misses do not start another extraction while busy, and cancellation leaves no sprite', async (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  let busy = true;
+  const videos = {
+    [ID]: { id: ID, durationSec: 2 },
+    [OTHER]: { id: OTHER, durationSec: 2 },
+  };
+  previews.init(tmp.cfg, () => ({ videos }), { shouldWait: () => busy });
+  t.mock.method(media, 'resolvePath', async () => ({ file: 'source.mp4' }));
+
+  let spawned;
+  const killed = [];
+  let started = 0;
+  const writing = new Promise((resolve) => { spawned = resolve; });
+  t.mock.method(cp, 'spawn', (_cmd, args) => {
+    fs.writeFileSync(args.at(-1), 'partial sprite');
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+    child.kill = () => {
+      killed.push(child);
+      queueMicrotask(() => child.emit('close', 1));
+    };
+    if (++started === 2) spawned();
+    return child;
+  });
+
+  assert.equal(previews.request(ID), false);
+  busy = false;
+  const job = previews.request(ID);
+  await writing;
+  assert.equal(previews.request(OTHER), false);
+  busy = true;
+  await previews.cancel();
+  assert.equal(await job, false);
+  assert.equal(killed.length, 2);
+  assert.deepEqual(fs.readdirSync(tmp.cfg.previewsDir), []);
 });

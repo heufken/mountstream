@@ -17,7 +17,8 @@ of videos on a messy and cluttered `rclone` mount.
 - browse the folders and filenames you already have. the last scan still opens when the mount is down.
 - group likely copies across folders, even under different names. pick one to play or download. tags and progress stay with the video when it moves.
 - tag or hide things in bulk and save views, without touching the original files.
-- scrub a thumbnail before opening the video. blur the grid or press `` ` `` to cover the window and pause playback.
+- hover a thumbnail to preview the video. previews are made on demand, not during scans.
+- blur the grid or press `` ` `` to cover the window and pause playback.
 
 no npm install. no cloud service to sign up for. the server listens on `127.0.0.1`.
 
@@ -37,6 +38,20 @@ compiler from .net framework 4.x. vlc is optional.
 4. run `node server.js --doctor` and fix any `FAIL` lines.
 5. double-click `Archive.exe`. the first launch scans; later launches reuse the catalog.
    use **rescan** after adding or changing files.
+
+turn on **hover scrub** in **status** to preview cards. the preview cache keeps
+up to 64 mib on disk and evicts the least recently used previews first.
+
+<details>
+<summary>optional video disk cache</summary>
+
+the managed mount streams without a video disk cache by default. if seeking or
+replay is slow, add `"--vfs-cache-mode=full"` to `rcloneExtraFlags` in
+`config.json` and restart. the cache uses `rcloneCacheDir` and targets `5G`
+unless you set `rcloneCacheMaxSize`. open files can push it above that target.
+existing cache files and external mounts are left alone.
+
+</details>
 
 <details>
 <summary>upgrades and backups</summary>

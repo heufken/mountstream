@@ -23,6 +23,7 @@ let cfg = null;
 let httpServer = null;
 let shuttingDown = false;
 let libraryRevision = 0;
+let mediaReads = 0;
 
 const startedAt = Date.now();
 let lastSeen = Date.now();   // grace-period baseline: last moment a window was known to exist
@@ -257,14 +258,15 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-function serveImage(req, res, dir, id) {
+function serveImage(req, res, dir, id, onRead) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
   const file = path.join(dir, id + '.jpg');
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return sendText(res, 404, 'Not found');
-    res.setHeader('Cache-Control', 'private, max-age=86400');
+    if (!onRead) res.setHeader('Cache-Control', 'private, max-age=86400');
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
+    if (onRead) onRead(id);
     const rs = fs.createReadStream(file);
     rs.on('error', () => res.destroy());
     return rs.pipe(res);
@@ -276,7 +278,16 @@ function serveThumb(req, res, id) {
 }
 
 function servePreview(req, res, id) {
-  return serveImage(req, res, cfg.previewsDir, id);
+  return serveImage(req, res, cfg.previewsDir, id, previews.touch);
+}
+
+function streamMedia(req, res, url, id, serve) {
+  if (req.method === 'GET') {
+    mediaReads++;
+    res.once('close', () => { mediaReads--; });
+    previews.cancel();
+  }
+  return serve(req, res, url, id);
 }
 
 // ---------- routes ----------
@@ -391,9 +402,9 @@ async function handleRequest(req, res) {
       return sendJson(res, 503, { error: 'Library mount is unavailable' });
     }
     if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
+    previews.cancel();
     sendJson(res, 202, { ok: true, started: true });
     scanner.start({ refresh: true })
-      .then(() => { if (!shuttingDown && cfg.hoverScrub) previews.start(); })
       .catch((e) => log.error('Rescan failed', e));
     return undefined;
   }
@@ -422,9 +433,17 @@ async function handleRequest(req, res) {
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
     const on = url.searchParams.get('on') === '1';
     cfg.hoverScrub = on;
-    if (on) previews.start();
-    else previews.stop('disabled');
+    if (!on) previews.cancel();
     return sendJson(res, 200, { ok: true, previews: previews.status() });
+  }
+
+  const previewJob = /^\/api\/previews\/([0-9a-f]{16})$/.exec(p);
+  if (previewJob) {
+    if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
+    if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
+    const ready = await previews.request(previewJob[1]);
+    if (!res.destroyed) res.writeHead(ready ? 204 : 409).end();
+    return undefined;
   }
 
   const thumb = /^\/thumb\/([0-9a-f]{16})\.jpg$/.exec(p);
@@ -434,10 +453,10 @@ async function handleRequest(req, res) {
   if (preview) return servePreview(req, res, preview[1]);
 
   const mediaFile = /^\/media\/([0-9a-f]{16})$/.exec(p);
-  if (mediaFile) return media.serve(req, res, url, mediaFile[1]);
+  if (mediaFile) return streamMedia(req, res, url, mediaFile[1], media.serve);
 
   const remuxFile = /^\/remux\/([0-9a-f]{16})$/.exec(p);
-  if (remuxFile) return media.remux(req, res, url, remuxFile[1]);
+  if (remuxFile) return streamMedia(req, res, url, remuxFile[1], media.remux);
 
   const reveal = /^\/api\/reveal\/([0-9a-f]{16})$/.exec(p);
   if (reveal) return media.reveal(req, res, url, reveal[1]);
@@ -481,6 +500,7 @@ function cleanupSync() {
 async function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
+  previews.cancel();
   log.info('Shutting down: ' + reason);
   broadcast('shutdown', { reason });
 
@@ -528,7 +548,6 @@ async function boot() {
     broadcast('status', statusSnapshot());
     return;
   }
-  if (!shuttingDown && cfg.hoverScrub) previews.start();
 }
 
 function startIdleWatch() {
@@ -562,13 +581,10 @@ function main() {
 
   const savedPrefs = store.get().prefs || {};
   if (typeof savedPrefs.hoverScrub === 'boolean') cfg.hoverScrub = savedPrefs.hoverScrub;
-  previews.init(cfg, () => scanner.getLibrary(), {
-    shouldWait: () => scanner.isRunning() || media.active(),
-  });
-  onShutdown(() => previews.stop('shutdown'));
 
   mount.init(cfg, state.mount, () => broadcast('status', statusSnapshot()));
   onShutdown(() => mount.stop('server shutdown'));
+  onShutdown(() => previews.cancel());
   scanner.init(cfg, state.scan, {
     beginBusy,
     onStatus: () => {
@@ -615,6 +631,9 @@ function main() {
     catch (e) { return fatal('Cannot write data\\launch.key: ' + e.message, 3); }
     try { fs.writeFileSync(path.join(cfg.dataDir, 'server.pid'), String(process.pid)); }
     catch (e) { log.warn('Cannot write data\\server.pid: ' + e.message); }
+    previews.init(cfg, () => scanner.getLibrary(), {
+      shouldWait: () => scanner.isRunning() || mediaReads > 0,
+    });
     if (!fs.existsSync(path.join(cfg.publicDir, 'index.html'))) log.warn('public/index.html is missing');
     log.info('Archive ' + VERSION + ' listening on 127.0.0.1:' + cfg.port +
       ' (pid ' + process.pid + ', grace ' + cfg.graceSeconds + ' s)');
