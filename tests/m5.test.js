@@ -38,6 +38,31 @@ test('fav, seen, tags and prefs persist across reload', (t) => {
   assert.equal(state.prefs.density, 2);
 });
 
+test('settings save publishes only after a write and survives clearing curation', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  store.savePrefs({ hoverScrub: false, autoplayNext: false });
+  store.patchItem(ID_A, { fav: true });
+
+  const file = path.join(tmp.dir, 'state.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const fail = t.mock.method(fs, 'renameSync', () => { throw new Error('disk is full'); });
+  assert.throws(() => store.savePrefs({ hoverScrub: true }), /Could not save preferences/);
+  fail.mock.restore();
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(store.get().prefs.hoverScrub, false);
+  assert.equal(store.get().items[ID_A].fav, true);
+  assert.throws(() => store.savePrefs({ vlcPath: 'not a preference' }), /Unknown preference/);
+
+  store.savePrefs({ hoverScrub: true });
+  store.clearItems();
+  store.flushSync();
+  store.init(tmp.cfg);
+  assert.deepEqual(store.get().prefs, { hoverScrub: true, autoplayNext: false });
+  assert.deepEqual(store.get().items, {});
+});
+
 test('complete saved views survive import and reload beside legacy queries', (t) => {
   const tmp = tempCfg();
   t.after(tmp.cleanup);

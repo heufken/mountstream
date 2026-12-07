@@ -71,7 +71,10 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
   const calls = [];
   cp.spawn = (cmd, args, options) => {
     calls.push({ cmd, args, options });
-    return { on() {}, unref() {} };
+    const child = new EventEmitter();
+    child.unref = () => {};
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
   };
   t.after(() => { cp.spawn = originalSpawn; });
 
@@ -102,6 +105,17 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
   await media.openVlc(req, res, vlcUrl, ID);
   assert.equal(res.code, 404);
   assert.equal(calls.length, 2);
+
+  cp.spawn = () => {
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('error', new Error('Cannot start test executable')));
+    return child;
+  };
+  await media.openVlc(req, res, vlcUrl, ID);
+  assert.equal(res.code, 404);
+  vlcUrl.searchParams.set('copy', 'first.mp4');
+  await media.openVlc(req, res, vlcUrl, ID);
+  assert.equal(res.code, 500);
 });
 
 test('hover sandwiches the local thumbnail between two keyframes and evicts at the cap', async (t) => {

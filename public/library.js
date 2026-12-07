@@ -3,6 +3,7 @@
   'use strict';
 
   const S = window.ArchiveSearch;
+  const P = window.ArchivePrefs;
   const $ = (id) => document.getElementById(id);
 
   const grid = $('grid');
@@ -47,7 +48,6 @@
   const viewMenu = $('viewMenu');
   const densityOptions = viewMenu.querySelectorAll('[data-density]');
   const blurEl = $('chkBlur');
-  const scrubEl = $('chkScrub');
   const previewState = $('previewState');
   const dupBtn = $('btnDuplicates');
   const dupCount = $('dupCount');
@@ -108,8 +108,7 @@
   let libraryRevision = -1;
   let wantedLibraryRevision = 0;
 
-  let prefs = {};
-  let privacyDefaults = { blurThumbsByDefault: false };
+  let emptyState = 'Connecting to the library…';
   let previewsInfo = null;
   let view = 'grid';
   let density = 40;
@@ -868,8 +867,7 @@
       for (const id of Object.keys(items)) delete items[id];
       if (data.items) Object.assign(items, data.items);
       savedSearches = Array.isArray(data.savedSearches) ? data.savedSearches : [];
-      prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
-      window.ArchivePlayer.setState(items, prefs);
+      window.ArchivePlayer.setState(items);
       renderSavedSearches();
       refreshTags();
       updateCurationInfo();
@@ -937,19 +935,24 @@
     return btn;
   }
 
-  async function copyAction(path) {
-    copiesNote.textContent = '';
+  async function copyAction(path, feedback = copiesNote) {
+    feedback.textContent = '';
     try {
       const res = await fetch(path, { method: 'POST', headers: { 'X-Archive': '1' } });
       if (res.ok) {
-        copiesNote.textContent = path.indexOf('/vlc/') >= 0 ? 'Opening in VLC…' : 'Opening Explorer…';
+        feedback.textContent = path.indexOf('/vlc/') >= 0 ? 'Opened in VLC.' : 'Opening Explorer…';
         return;
       }
       const data = await res.json().catch(() => null);
-      copiesNote.textContent = (data && data.error) || 'Request failed (' + res.status + ').';
+      feedback.textContent = (data && data.error) || 'Request failed (' + res.status + ').';
     } catch (_) {
-      copiesNote.textContent = 'Request failed.';
+      feedback.textContent = 'Request failed.';
     }
+  }
+
+  function playFromLibrary(id) {
+    if (P.get().player === 'vlc') return copyAction('/api/vlc/' + id, resultInfo);
+    return window.ArchivePlayer.open(id, visible);
   }
 
   function openCopiesDialog(id) {
@@ -973,7 +976,7 @@
       actions.className = 'copy-actions';
 
       const copyQuery = '?copy=' + encodeURIComponent(entry.rel);
-      const play = copyButton('Play', 'Play this copy');
+      const play = copyButton('Play in Archive', 'Play this copy in Archive');
       play.addEventListener('click', () => {
         if (!visible.some((v) => v.id === video.id)) {
           copiesNote.textContent = 'This video is no longer in these results. Close Copies and try again.';
@@ -1090,7 +1093,7 @@
     if (!visible.length) {
       const empty = document.createElement('p');
       empty.className = 'empty';
-      empty.textContent = videos.length ? 'No videos in this view.' : 'No videos in the library yet. Use Rescan to check your source.';
+      empty.textContent = videos.length ? 'No videos in this view.' : emptyState;
       grid.append(empty);
       sentinel.hidden = true;
       restoreCardFocus(focused);
@@ -1297,18 +1300,18 @@
     }
     blurEl.setAttribute('aria-pressed', String(blur));
     blurEl.classList.toggle('active', blur);
-    scrubEl.checked = hoverScrub;
     document.body.classList.toggle('blur-thumbs', blur);
     applyDensity();
   }
 
   function applyPrefs() {
+    const prefs = P.get();
     if (!viewFromHash) view = prefs.view === 'list' ? 'list' : 'grid';
     const d = Number(prefs.density ?? 40);
     density = d < 30 ? 20 : d > 52 ? 65 : 40;
-    blur = typeof prefs.blur === 'boolean' ? prefs.blur : !!(privacyDefaults && privacyDefaults.blurThumbsByDefault);
-    hoverScrub = typeof prefs.hoverScrub === 'boolean'
-      ? prefs.hoverScrub : !!(previewsInfo && previewsInfo.enabled);
+    blur = prefs.blur === true;
+    if (hoverScrub && prefs.hoverScrub !== true) resetScrub();
+    hoverScrub = prefs.hoverScrub === true;
     syncViewControls();
   }
 
@@ -1317,7 +1320,7 @@
       const res = await fetch('/api/status', { cache: 'no-store' });
       if (!res.ok) return;
       const s = await res.json();
-      if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);
+      P.apply(s.prefs);
       if (s.previews) previewsInfo = s.previews;
     } catch (_) { /* defaults are enough */ }
   }
@@ -1336,24 +1339,14 @@
     else previewState.removeAttribute('title');
   }
 
-  function savePrefs(patch) {
-    prefs = Object.assign({}, prefs, patch);
-    patchTop({ prefs: patch });
-  }
-
-  async function setPreviewEnabled(on) {
+  async function savePrefs(patch) {
     try {
-      const res = await fetch('/api/previews?on=' + (on ? '1' : '0'), {
-        method: 'POST',
-        headers: { 'X-Archive': '1' },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.previews) {
-        previewsInfo = data.previews;
-        renderPreviewState(data.previews);
-      }
-    } catch (_) { /* the toggle still works locally */ }
+      await P.save(patch);
+      return true;
+    } catch (e) {
+      resultInfo.textContent = e.message;
+      return false;
+    }
   }
 
   function viewParams() {
@@ -1392,7 +1385,7 @@
     hiddenOnly = params.get('hidden') === '1';
     const hashView = params.get('view');
     viewFromHash = hashView === 'grid' || hashView === 'list';
-    view = viewFromHash ? hashView : (prefs.view === 'list' ? 'list' : 'grid');
+    view = viewFromHash ? hashView : (P.get().view === 'list' ? 'list' : 'grid');
     const parsedSeed = parseInt(params.get('seed'), 10);
     seed = Number.isInteger(parsedSeed) && parsedSeed >= 0 ? parsedSeed : randomSeed();
     selected = emptySelected();
@@ -1535,20 +1528,18 @@
     apply({ push: true });
   });
 
-  viewGridBtn.addEventListener('click', () => {
-    if (view === 'grid') return;
+  viewGridBtn.addEventListener('click', async () => {
+    if (view === 'grid' || !(await savePrefs({ view: 'grid' }))) return;
     view = 'grid';
     syncViewControls();
     apply({ push: true });
-    savePrefs({ view: 'grid' });
   });
 
-  viewListBtn.addEventListener('click', () => {
-    if (view === 'list') return;
+  viewListBtn.addEventListener('click', async () => {
+    if (view === 'list' || !(await savePrefs({ view: 'list' }))) return;
     view = 'list';
     syncViewControls();
     apply({ push: true });
-    savePrefs({ view: 'list' });
   });
 
   function animatePointerOpen(trigger, menu) {
@@ -1591,25 +1582,16 @@
   viewMenu.addEventListener('click', (event) => {
     const option = event.target.closest('[data-density]');
     if (!option) return;
-    density = Number(option.dataset.density);
-    syncViewControls();
+    const next = Number(option.dataset.density);
     viewMenu.hidePopover();
     viewBtn.focus({ preventScroll: true });
-    savePrefs({ density });
+    savePrefs({ density: next });
   });
 
   blurEl.addEventListener('click', () => {
-    blur = !blur;
-    syncViewControls();
-    savePrefs({ blur });
+    savePrefs({ blur: !blur });
   });
 
-  scrubEl.addEventListener('change', () => {
-    hoverScrub = scrubEl.checked;
-    if (!hoverScrub) resetScrub();
-    savePrefs({ hoverScrub });
-    setPreviewEnabled(hoverScrub);
-  });
 
   allBtn.addEventListener('click', () => {
     q = qInput.value = '';
@@ -1628,9 +1610,25 @@
     filtersBtn.setAttribute('aria-expanded', String(!facets.hidden));
     renderFacets();
   });
+  window.addEventListener('archive:prefs', () => {
+    const prevView = view;
+    applyPrefs();
+    if (libraryReady && view !== prevView) apply({ write: false, keepDepth: true });
+  });
+
   window.addEventListener('archive:status', (e) => {
     const s = e.detail || {};
-    if (s.privacy) privacyDefaults = Object.assign({}, privacyDefaults, s.privacy);
+    const m = s.mount?.state;
+    const scan = s.scan?.state;
+    emptyState = !s.configured ? 'Connect a library source to get started.'
+      : m === 'error' || m === 'unmounted' ? 'Library source unavailable. Open Status for details.'
+        : m === 'idle' || m === 'starting' ? 'Connecting to the library source…'
+          : scan === 'scanning' || scan === 'starting' ? 'Scanning for videos…'
+            : scan === 'error' || scan === 'stalled' ? 'Could not finish the scan. Open Status for details.'
+              : scan === 'done' ? 'No supported videos found in this folder.'
+                : 'No videos indexed yet. Use Rescan to check your source.';
+    const empty = !videos.length && grid.querySelector('.empty');
+    if (empty && empty.textContent !== emptyState) empty.textContent = emptyState;
     if (s.previews) {
       previewsInfo = s.previews;
       renderPreviewState(s.previews);
@@ -1700,7 +1698,7 @@
     }
     if (e.target.closest('.vsel')) return;
     const cardEl = e.target.closest('.vcard, .vrow');
-    if (cardEl && window.ArchivePlayer) window.ArchivePlayer.open(cardEl.dataset.id, visible);
+    if (cardEl) playFromLibrary(cardEl.dataset.id);
   });
 
   grid.addEventListener('keydown', (e) => {
@@ -1714,7 +1712,7 @@
     const cardEl = e.target.closest('.vcard, .vrow');
     if (!cardEl || e.target !== cardEl) return;
     e.preventDefault();
-    if (window.ArchivePlayer) window.ArchivePlayer.open(cardEl.dataset.id, visible);
+    playFromLibrary(cardEl.dataset.id);
   });
 
   // The player patches curation state; keep cards and facet counts in step.
@@ -1869,7 +1867,7 @@
       if (document.activeElement === curationClear) $('btnExport').focus({ preventScroll: true });
       updateCurationInfo();
       refreshTags();
-      window.ArchivePlayer.setState(items, prefs);
+      window.ArchivePlayer.setState(items);
       apply({ write: false, keepDepth: true });
       curationResult.textContent = 'Curation cleared. Backup saved.';
     } catch (e) {

@@ -2,6 +2,7 @@
 (function () {
   'use strict';
 
+  const P = window.ArchivePrefs;
   const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const SAVE_MS = 5000;
   const SEEN_AT = 0.9;
@@ -51,7 +52,7 @@
   let copy = '';
   let item = null;
   let stateItems = Object.create(null);
-  let prefs = {};
+  let vlcAvailable = false;
   let duration = 0;
   let baseOffset = 0;
   let isRemux = false;
@@ -179,13 +180,14 @@
     autoEl.type = 'checkbox';
     autoEl.setAttribute('role', 'switch');
     autoEl.id = 'playerAutoplay';
-    autoEl.checked = prefs.autoplayNext !== false;
+    autoEl.checked = P.get().autoplayNext !== false;
     const autoLabel = el('label', 'player-auto');
     const autoSwitch = el('span', 'player-switch');
     autoSwitch.setAttribute('aria-hidden', 'true');
     autoLabel.append(autoEl, el('span', '', 'Autoplay next'), autoSwitch);
     revealBtn = button('Show in Explorer', 'Show the file in Explorer');
-    vlcBtn = button('Open in VLC', 'Open this file in VLC');
+    vlcBtn = button('', '');
+    syncVlc();
     const closeBtn = button('', 'Back to library');
     closeBtn.classList.add('player-back');
     closeBtn.innerHTML = icon('back');
@@ -301,19 +303,12 @@
     return summary;
   }
 
-  function savePreference(key, value) {
-    prefs[key] = value;
-    fetch('/api/state', {
-      method: 'PATCH',
-      headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prefs: { [key]: value } }),
-    }).then((res) => {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-    }).catch(() => setNote('Could not save player preference.', 3500));
+  function savePreference(patch) {
+    P.save(patch).catch((e) => setNote(e.message, 3500));
   }
 
   function syncUpNext() {
-    const visible = prefs.showUpNext === true;
+    const visible = P.get().showUpNext === true;
     if (!visible && upNext.contains(document.activeElement)) queueToggle.focus();
     upNext.hidden = !visible;
     queueToggle.setAttribute('aria-expanded', String(visible));
@@ -362,14 +357,13 @@
     revealBtn.addEventListener('click', () => {
       if (current) post('/api/reveal/' + current.id);
     });
-    vlcBtn.addEventListener('click', () => {
-      if (current) post('/api/vlc/' + current.id);
+    vlcBtn.addEventListener('click', openVlc);
+    queueToggle.addEventListener('click', () => savePreference({ showUpNext: P.get().showUpNext !== true }));
+    autoEl.addEventListener('change', () => {
+      const value = autoEl.checked;
+      autoEl.checked = P.get().autoplayNext !== false;
+      savePreference({ autoplayNext: value });
     });
-    queueToggle.addEventListener('click', () => {
-      savePreference('showUpNext', prefs.showUpNext !== true);
-      syncUpNext();
-    });
-    autoEl.addEventListener('change', () => savePreference('autoplayNext', autoEl.checked));
 
     seekEl.addEventListener('pointerdown', () => { dragging = true; });
     seekEl.addEventListener('input', () => {
@@ -451,15 +445,35 @@
     });
   }
 
-  function setState(items, savedPrefs) {
+  function setState(items) {
     stateItems = items;
-    prefs = savedPrefs;
-    if (root) {
-      autoEl.checked = prefs.autoplayNext !== false;
-      syncUpNext();
-    }
     if (current) item = stateItems[current.id] || null;
   }
+
+  window.addEventListener('archive:prefs', () => {
+    if (!root) return;
+    autoEl.checked = P.get().autoplayNext !== false;
+    syncUpNext();
+  });
+
+  function syncVlc() {
+    if (!vlcBtn) return;
+    const text = vlcAvailable ? 'Open in VLC' : 'Configure VLC';
+    vlcBtn.textContent = vlcBtn.title = text;
+    vlcBtn.setAttribute('aria-label', text);
+  }
+
+  function openVlc() {
+    if (vlcAvailable && current) return post('/api/vlc/' + current.id);
+    close();
+    window.dispatchEvent(new CustomEvent('archive:settings', { detail: 'playback' }));
+    return undefined;
+  }
+
+  window.addEventListener('archive:status', (event) => {
+    vlcAvailable = event.detail.vlcAvailable === true;
+    syncVlc();
+  });
 
   function emitState(patch) {
     window.dispatchEvent(new CustomEvent('archive:state', {
@@ -653,12 +667,13 @@
     const codec = [current.vcodec, current.acodec].filter(Boolean).join(' / ');
     const reason = (video.error && ERROR_TEXT[video.error.code]) || 'Playback failed.';
     msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
-      (paths.length > 1 ? ' Try another copy in VLC.' : '') +
+      (paths.length > 1 && vlcAvailable ? ' Try another copy in VLC.' : '') +
       ' If the file moved or changed, close the player and run Rescan.';
     if (msgActions.contains(document.activeElement)) root.focus();
     msgActions.textContent = '';
-    const vlc = button('Open in VLC', 'Open this file in VLC');
-    vlc.addEventListener('click', () => post('/api/vlc/' + current.id));
+    const vlcLabel = vlcAvailable ? 'Open in VLC' : 'Configure VLC';
+    const vlc = button(vlcLabel, vlcLabel);
+    vlc.addEventListener('click', openVlc);
     msgActions.append(vlc);
     if (!isRemux) {
       const retry = button('Try remux', 'Repackage the stream and try again');

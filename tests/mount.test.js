@@ -18,7 +18,7 @@ const IDENTITY = {
 };
 const realSpawnSync = cp.spawnSync;
 
-function fixture(t, { drive = true, spawn, probe, rcPort } = {}) {
+function fixture(t, { drive = true, spawn, probe, rcPort, source = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-mount-'));
   const cfg = {
     root: dir,
@@ -30,6 +30,8 @@ function fixture(t, { drive = true, spawn, probe, rcPort } = {}) {
     rclonePath: 'rclone',
     rcPort,
     rcloneExtraFlags: [],
+    sourceMode: 'rclone',
+    ...source,
   };
   const pidFile = path.join(dir, 'rclone.pid');
   if (drive) fs.mkdirSync(cfg.sourceRoot);
@@ -55,7 +57,10 @@ function fixture(t, { drive = true, spawn, probe, rcPort } = {}) {
   const mount = require(MOUNT);
   const state = {};
   mount.init(cfg, state);
-  return { dir, pidFile, state, start: mount.start, launches, probes, refresh: mount.refresh, stop: mount.stop };
+  return {
+    dir, pidFile, state, start: mount.start, launches, probes, refresh: mount.refresh,
+    stop: mount.stop, killSync: mount.killSync,
+  };
 }
 
 function writeIdentity(pidFile, record = IDENTITY) {
@@ -124,7 +129,8 @@ test('legacy and invalid PID files do not trigger a process probe', async (t) =>
       const f = fixture(t);
       writeIdentity(f.pidFile, record);
       await f.start();
-      assert.equal(f.state.state, 'external');
+      assert.equal(f.state.state, 'error');
+      assert.match(f.state.detail, /already occupied/);
       assert.equal(f.probes.length, 0);
       assert.equal(f.launches.length, 0);
       assert.equal(fs.existsSync(f.pidFile), false);
@@ -132,11 +138,12 @@ test('legacy and invalid PID files do not trigger a process probe', async (t) =>
   }
 });
 
-test('a time-limited probe failure preserves the record and leaves an external drive alone', async (t) => {
+test('a time-limited probe failure preserves the record and refuses the occupied drive', async (t) => {
   const f = fixture(t, { probe: () => ({ error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }) });
   writeIdentity(f.pidFile);
   await f.start();
-  assert.equal(f.state.state, 'external');
+  assert.equal(f.state.state, 'error');
+  assert.match(f.state.detail, /already occupied/);
   assert.equal(f.launches.length, 0);
   assert.equal(f.probes.length, 1);
   const [[command, , options]] = f.probes;
@@ -147,6 +154,61 @@ test('a time-limited probe failure preserves the record and leaves an external d
   assert.equal(options.env.ARCHIVE_MOUNT_EXE, IDENTITY.executable);
   assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
 });
+
+test('a local folder bypasses rclone even with a stale mount record', async (t) => {
+  const f = fixture(t, { source: { sourceMode: 'local' } });
+  writeIdentity(f.pidFile);
+
+  await f.start();
+  assert.equal(f.state.state, 'local');
+  assert.equal(f.state.managed, false);
+  await f.refresh();
+  await f.stop();
+  f.killSync();
+  assert.equal(f.probes.length, 0);
+  assert.equal(f.launches.length, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
+});
+
+test('local startup rejects a file without probing rclone', async (t) => {
+  const f = fixture(t, { drive: false, source: { sourceMode: 'local' } });
+  fs.writeFileSync(path.join(f.dir, 'source'), 'not a directory');
+  await f.start();
+  assert.equal(f.state.state, 'error');
+  assert.match(f.state.detail, /Cannot read the library folder/);
+  assert.equal(f.probes.length, 0);
+  assert.equal(f.launches.length, 0);
+});
+
+for (const [name, cache, expected] of [
+  ['enabled', { diskCache: true }, ['--vfs-cache-mode', 'full']],
+  ['disabled', { diskCache: false, diskCacheExplicit: true }, ['--vfs-cache-mode', 'off']],
+  ['legacy', { diskCache: false, diskCacheExplicit: false },
+    ['--vfs-cache-mode', 'off', '--vfs-cache-mode=writes', '--vfs-cache-mode', 'minimal']],
+]) {
+  test(`managed mount respects ${name} disk cache`, async (t) => {
+    const f = fixture(t, {
+      drive: false,
+      source: {
+        remote: 'test:deep/folder',
+        rcloneExtraFlags: ['--vfs-cache-mode=writes', '--vfs-cache-mode', 'minimal', '--fast-list'],
+        ...cache,
+      },
+      spawn: (cfg) => {
+        fs.mkdirSync(cfg.sourceRoot);
+        return Object.assign(new EventEmitter(), { stderr: new PassThrough() });
+      },
+    });
+
+    await f.start();
+    assert.equal(f.state.state, 'mounted');
+    const [, args] = f.launches[0];
+    assert.deepEqual(args.slice(0, 3), ['mount', 'test:deep/folder', 'X:']);
+    assert.deepEqual(args.flatMap((flag, i) => flag === '--vfs-cache-mode'
+      ? [flag, args[i + 1]] : flag.startsWith('--vfs-cache-mode=') ? [flag] : []), expected);
+    assert.ok(args.includes('--fast-list'));
+  });
+}
 
 test('an unverifiable previous mount blocks a new launch until a later start can check it', async (t) => {
   const f = fixture(t, { drive: false, probe: () => ({ status: 1, stdout: '' }) });
@@ -254,7 +316,8 @@ for (const [name, live, killed, survives] of [
     assert.equal(result?.error, undefined);
     assert.equal(result?.status, live.executable ? 0 : 1, result?.stderr);
     assert.equal(fs.existsSync(marker), killed);
-    assert.equal(f.state.state, survives ? 'error' : 'external');
+    assert.equal(f.state.state, 'error');
+    assert.match(f.state.detail, survives ? /is still running/ : /already occupied/);
     assert.equal(fs.existsSync(f.pidFile), survives || !live.executable);
   });
 }

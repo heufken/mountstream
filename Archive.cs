@@ -1,9 +1,9 @@
 // Archive · Archive.cs · added in M1
 // Tiny launcher. It does what a shortcut would do, minus the console window:
 //   1. make sure the local Archive server is running (start `node server.js` hidden if not)
-//   2. open Helium in app mode with its own profile, signed in via the launch key
+//   2. open a Chromium app window with its own profile, signed in via the launch key
 // Compiled locally by build-launcher.bat (csc.exe from .NET Framework 4, C# 5 syntax).
-// No network access beyond 127.0.0.1, no registry, no persistence.
+// The launcher contacts only 127.0.0.1 and keeps the app profile separate.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -23,6 +23,8 @@ using System.Windows.Forms;
 
 static class Launcher
 {
+    const int BootstrapPort = 47831;
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr FindWindow(string className, string windowTitle);
     [DllImport("user32.dll")]
@@ -47,8 +49,7 @@ static class Launcher
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         logPath = Path.Combine(baseDir, "data", "logs", "launcher.log");
 
-        // Called by the server after it unmounts X:. Explorer can keep a red-X
-        // "gdrive-encrypted (X:)" ghost until a drive-remove notification arrives.
+        // Explorer can keep a disconnected drive icon until the notification arrives.
         if (args.Length >= 1 && args[0] == "--drive-removed")
         {
             if (args.Length < 2)
@@ -95,9 +96,11 @@ static class Launcher
     static int Run(string baseDir)
     {
         Dictionary<string, object> cfg = LoadConfig(baseDir);
-        int port = GetInt(cfg, "port", 47831);
-        string browser = GetStr(cfg, "browserPath", "");
-        string profile = GetStr(cfg, "profileDir", Path.Combine(baseDir, "profile")).TrimEnd('\\');
+        int port = GetPort(cfg);
+        string mode = GetStr(cfg, "browserMode", "");
+        string configured = mode == "" || mode == "custom"
+            ? ResolvePath(baseDir, GetStr(cfg, "browserPath", "")) : null;
+        string profile = ResolvePath(baseDir, GetStr(cfg, "profileDir", "profile")) ?? Path.Combine(baseDir, "profile");
         string node = GetStr(cfg, "nodePath", "node");
         string serverJs = Path.Combine(baseDir, "server.js");
 
@@ -106,11 +109,10 @@ static class Launcher
             Fail("server.js was not found next to Archive.exe:\n" + serverJs);
             return 1;
         }
-        if (browser.Length == 0 || !File.Exists(browser))
-        {
-            Fail("Browser not found:\n" + browser + "\n\nFix \"browserPath\" in config.json.");
-            return 1;
-        }
+        bool customAvailable = IsChromium(configured);
+        if (mode == "") mode = customAvailable ? "custom" : "auto";
+        string browser = mode == "system" ? null :
+            mode == "custom" ? (customAvailable ? configured : null) : FindChromium();
 
         string hello = Hello(port);
         bool serverWasUp = hello != null;
@@ -120,7 +122,7 @@ static class Launcher
         {
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = node;
-            psi.Arguments = "\"" + serverJs + "\"";
+            psi.Arguments = QuotePath(serverJs);
             psi.WorkingDirectory = baseDir;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -142,11 +144,11 @@ static class Launcher
             bool up = false;
             while (DateTime.UtcNow < deadline)
             {
-                if (Hello(port) != null) { up = true; break; }
+                if (WaitForHello(ref port)) { up = true; break; }
                 if (server.HasExited)
                 {
                     // It may have exited because another Archive server already owns the port.
-                    if (Hello(port) != null) { up = true; break; }
+                    if (WaitForHello(ref port)) { up = true; break; }
                     Fail("The Archive server stopped right after starting (exit code " + server.ExitCode +
                          ").\n\nSee data\\logs (archive-*.log, startup-error.log), or run\n  node server.js --doctor\nin a terminal.");
                     return 1;
@@ -160,7 +162,7 @@ static class Launcher
             }
         }
 
-        if (windowOpen && FocusExistingWindow())
+        if (mode != "system" && windowOpen && FocusExistingWindow())
         {
             Log("Brought the existing window to the front.");
             return 0;
@@ -179,16 +181,90 @@ static class Launcher
             return 1;
         }
 
-        Directory.CreateDirectory(profile);
-        string url = "http://127.0.0.1:" + port + "/launch?k=" + key;
-
-        ProcessStartInfo b = new ProcessStartInfo();
-        b.FileName = browser;
-        b.Arguments = "--app=" + url + " --user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check";
-        b.UseShellExecute = false;
-        Process.Start(b);
-        Log("Opened window.");
+        string url = "http://127.0.0.1:" + port + "/launch?k=" + Uri.EscapeDataString(key);
+        if (browser != null)
+        {
+            try
+            {
+                Directory.CreateDirectory(profile);
+                ProcessStartInfo b = new ProcessStartInfo(browser);
+                b.Arguments = "--app=" + url + " --user-data-dir=" + QuotePath(profile) +
+                    " --no-first-run --no-default-browser-check";
+                b.UseShellExecute = false;
+                Process.Start(b);
+                Log("Opened app window.");
+                return 0;
+            }
+            catch (System.ComponentModel.Win32Exception) { Log("Could not open Chromium."); }
+            catch (IOException) { Log("Could not create the browser profile."); }
+            catch (UnauthorizedAccessException) { Log("Could not access the browser profile."); }
+        }
+        if (mode != "system" && MessageBox.Show(
+            "Archive could not open a supported Chromium browser in app mode.\n\n" +
+            "Open Archive in your default browser instead? This uses your normal browser profile and can leave browsing history.",
+            "Archive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return 1;
+        }
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        Log("Opened system browser.");
         return 0;
+    }
+
+    static bool WaitForHello(ref int port)
+    {
+        if (Hello(port) != null) return true;
+        // Node also validates settings not used by the launcher. An invalid file uses the bootstrap port.
+        if (port == BootstrapPort || Hello(BootstrapPort) == null) return false;
+        port = BootstrapPort;
+        return true;
+    }
+
+    static string QuotePath(string path)
+    {
+        // Backslashes before the closing quote must be doubled.
+        int suffix = path.Length - path.TrimEnd('\\').Length;
+        return "\"" + path + new string('\\', suffix) + "\"";
+    }
+
+    static string ResolvePath(string baseDir, string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        try { return Path.GetFullPath(Path.Combine(baseDir, path)); }
+        catch (ArgumentException) { return null; }
+        catch (NotSupportedException) { return null; }
+        catch (PathTooLongException) { return null; }
+    }
+
+    static bool IsChromium(string path)
+    {
+        if (path == null) return false;
+        switch (Path.GetFileName(path).ToLowerInvariant())
+        {
+            case "chrome.exe":
+            case "msedge.exe":
+            case "chromium.exe":
+            case "helium.exe":
+            case "brave.exe":
+            case "vivaldi.exe":
+                return File.Exists(path);
+            default:
+                return false;
+        }
+    }
+
+    static string FindChromium()
+    {
+        foreach (string name in new[] { "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA" })
+        {
+            string dir = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrEmpty(dir)) continue;
+            string edge = Path.Combine(dir, "Microsoft", "Edge", "Application", "msedge.exe");
+            if (File.Exists(edge)) return edge;
+            string chrome = Path.Combine(dir, "Google", "Chrome", "Application", "chrome.exe");
+            if (File.Exists(chrome)) return chrome;
+        }
+        return null;
     }
 
     static string Hello(int port)
@@ -225,9 +301,18 @@ static class Launcher
 
     static Dictionary<string, object> LoadConfig(string baseDir)
     {
-        string text = File.ReadAllText(Path.Combine(baseDir, "config.json"), Encoding.UTF8);
-        JavaScriptSerializer js = new JavaScriptSerializer();
-        return (Dictionary<string, object>)js.DeserializeObject(text);
+        try
+        {
+            string text = File.ReadAllText(Path.Combine(baseDir, "config.json"), Encoding.UTF8);
+            JavaScriptSerializer js = new JavaScriptSerializer();
+            var cfg = js.DeserializeObject(text) as Dictionary<string, object>;
+            if (cfg != null) return cfg;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        return new Dictionary<string, object>();
     }
 
     static string GetStr(Dictionary<string, object> cfg, string key, string fallback)
@@ -237,14 +322,16 @@ static class Launcher
         return fallback;
     }
 
-    static int GetInt(Dictionary<string, object> cfg, string key, int fallback)
+    static int GetPort(Dictionary<string, object> cfg)
     {
-        object v;
-        if (cfg.TryGetValue(key, out v) && v != null)
+        object value;
+        if (cfg.TryGetValue("port", out value) &&
+            (value is int || value is long || value is decimal || value is double))
         {
-            try { return Convert.ToInt32(v); } catch (Exception) { }
+            double port = Convert.ToDouble(value);
+            if (port >= 1024 && port <= 65535 && port == Math.Truncate(port)) return (int)port;
         }
-        return fallback;
+        return BootstrapPort;
     }
 
     static void Log(string msg)

@@ -10,7 +10,7 @@ const files = new Set([
   'config.example.json', 'facets.example.json', 'server.js',
   ...['auth', 'config', 'doctor', 'facets', 'library', 'log', 'media', 'mount',
     'previews', 'scanner', 'state', 'util'].map((name) => path.join('lib', name + '.js')),
-  ...['app.js', 'icons.svg', 'index.html', 'library.js', 'player.js', 'search.js', 'style.css',
+  ...['app.js', 'icons.svg', 'index.html', 'library.js', 'player.js', 'prefs.js', 'search.js', 'settings.js', 'style.css',
     'inter-latin.woff2', 'space-grotesk-latin.woff2', 'font-license.txt'].map((name) => path.join('public', name)),
 ]);
 

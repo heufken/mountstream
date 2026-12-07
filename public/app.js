@@ -134,8 +134,10 @@
     const m = s.mount ? s.mount.state : '';
     if (m === 'starting') return ['warn', 'Mounting...', true];
     if (m === 'idle') return ['warn', 'Starting...'];
+    if (m === 'unconfigured') return ['warn', 'Setup needed'];
     if (m === 'stopping') return ['warn', 'Stopping...'];
     if (m === 'mounted') return ['ok', 'Mounted'];
+    if (m === 'local') return ['ok', 'Folder ready'];
     if (m === 'external') return ['ok', 'External mount'];
     if (m === 'unmounted') return ['warn', 'Unmounted'];
     return ['ok', 'Connected'];

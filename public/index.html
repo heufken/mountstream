@@ -12,7 +12,7 @@
   <header class="bar">
     <div class="bar-inner shell">
       <div class="brand"><svg class="icon" aria-hidden="true"><use href="/icons.svg#archive"/></svg>Archive</div>
-      <form id="searchForm" class="search" role="search">
+      <form id="searchForm" class="search" role="search" hidden>
         <svg class="icon" aria-hidden="true"><use href="/icons.svg#search"/></svg>
         <input id="q" class="search-input" type="search" autocomplete="off" spellcheck="false"
           aria-label="Search videos" placeholder="Search videos" title='Words, "phrase", -exclude, ext:mp4, size:>1gb, tag:name'>
@@ -21,15 +21,18 @@
         <kbd aria-hidden="true">/</kbd>
       </form>
       <div class="utilities">
-        <button id="chkBlur" class="btn btn-toggle" type="button" aria-pressed="false"
+        <button id="chkBlur" class="btn btn-toggle" type="button" aria-pressed="false" hidden
           aria-label="Privacy: blur thumbnails" title="Blur thumbnails. Press ` to cover Archive."><svg class="icon" aria-hidden="true"><use href="/icons.svg#eye"/></svg><span>Privacy</span></button>
         <button id="btnStatus" class="btn status-pill" type="button" title="Status: Connecting..." aria-label="Status" aria-describedby="statusAnnouncement" aria-controls="statusPanel" aria-haspopup="dialog" aria-expanded="false" data-kind="wait">
           <span id="statusTint" class="status-tint" aria-hidden="true"></span>
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg>
           <span id="statusHealth" class="status-health" aria-hidden="true">Connecting...</span>
         </button>
+        <button id="btnSettings" class="btn" type="button" aria-controls="settingsPanel" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg>Settings
+        </button>
         <span id="statusAnnouncement" class="sr-only" role="status">Connecting...</span>
-        <button id="btnRescan" class="btn" type="button" title="Check for new or changed files">
+        <button id="btnRescan" class="btn" type="button" title="Check for new or changed files" hidden>
           <span id="scanContent" class="scan-content">
             <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
             <span id="scanLabel">Rescan</span><span id="scanStop" class="scan-stop" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#stop"/></svg>Stop</span>
@@ -41,8 +44,77 @@
     </div>
   </header>
 
-  <main class="library shell">
-    <h1>Library</h1>
+  <main id="setupLoading" class="setup-shell shell">
+    <p id="setupLoadingMessage" class="muted" role="status">Loading your library settings…</p>
+    <button id="setupRetry" class="btn" type="button" hidden>Retry</button>
+  </main>
+
+  <main id="setupView" class="setup-shell shell" aria-labelledby="setupTitle" hidden>
+    <div class="setup-intro">
+      <div class="setup-mark"><svg class="icon" aria-hidden="true"><use href="/icons.svg#archive"/></svg></div>
+      <div>
+        <p class="setup-kicker">Library setup</p>
+        <h1 id="setupTitle" tabindex="-1">Connect your library</h1>
+        <p class="muted">Choose where Archive should look for videos. It indexes them without moving or changing your files.</p>
+      </div>
+    </div>
+    <form id="setupForm" class="setup-card">
+      <p id="setupConfigError" class="settings-notice" hidden></p>
+      <fieldset id="setupControls" class="settings-controls" data-source-fields></fieldset>
+      <div id="setupFeedback" class="form-feedback" role="status" tabindex="-1"></div>
+      <ul id="setupChecks" class="settings-checks" aria-label="Source check results" hidden></ul>
+      <div class="modal-actions settings-actions">
+        <button class="btn" type="button" data-check-source>Check source</button>
+        <button class="btn btn-primary" type="submit">Connect &amp; scan</button>
+      </div>
+    </form>
+  </main>
+
+  <template id="sourceFields">
+    <fieldset class="source-options">
+      <legend>Source type</legend>
+      <div class="source-choices">
+        <label class="source-choice">
+          <input type="radio" name="sourceMode" value="local" checked>
+          <span><strong>Local folder</strong><small>On this PC or an existing drive</small></span>
+        </label>
+        <label class="source-choice">
+          <input type="radio" name="sourceMode" value="rclone">
+          <span><strong>Managed remote</strong><small>Archive mounts an existing rclone remote</small></span>
+        </label>
+      </div>
+    </fieldset>
+    <div class="settings-fields" data-source-mode="local">
+      <label class="settings-field">
+        <span>Folder path</span>
+        <input class="tag-input" name="sourceRoot" type="text" spellcheck="false" placeholder="D:\Videos">
+        <small data-source-hint>Enter a full Windows path, including its drive letter, or a network share path.</small>
+      </label>
+    </div>
+    <div class="settings-fields" data-source-mode="rclone" hidden>
+      <div class="source-remote-fields">
+        <label class="settings-field">
+          <span>rclone remote</span>
+          <input class="tag-input" name="remote" type="text" spellcheck="false" placeholder="media:videos" disabled>
+          <small data-source-hint>Choose a remote or type <code>remote:</code> or <code>remote:folder</code>. Archive uses your existing rclone credentials.</small>
+        </label>
+        <label class="settings-field">
+          <span>Drive letter</span>
+          <input class="tag-input" name="driveLetter" type="text" spellcheck="false" placeholder="X:" maxlength="2" disabled>
+          <small data-source-hint>Use a free letter.</small>
+        </label>
+      </div>
+      <p class="settings-health" data-remote-status role="status" hidden></p>
+      <label class="settings-toggle">
+        <input name="diskCache" type="checkbox" disabled>
+        <span><strong>Use disk cache</strong><small>Store temporary remote video data on this PC for playback.</small></span>
+      </label>
+    </div>
+    <datalist data-rclone-remotes></datalist>
+  </template>
+
+  <main id="libraryMain" class="library shell" hidden>
+    <h1 id="libraryTitle" tabindex="-1">Library</h1>
     <p class="library-count muted" id="resultInfo" role="status">Loading library...</p>
     <div class="library-bar">
       <div class="collections" role="group" aria-label="Collections">
@@ -180,23 +252,16 @@
       <span id="libState" class="muted"></span>
       <p id="scanSummary"></p>
     </div>
-    <div class="status-section status-scrub">
-      <label class="ctl"><input id="chkScrub" type="checkbox" aria-describedby="previewState"> Hover scrub</label>
-      <span id="previewState" class="muted"></span>
-    </div>
-    <section class="status-section" aria-labelledby="curationTitle">
-      <h3 id="curationTitle">Curation</h3>
-      <p id="curationInfo" class="muted"></p>
-      <div class="modal-actions">
-        <button id="btnImport" class="btn" type="button">Import</button>
-        <a id="btnExport" class="btn" href="/api/state/export" download>Export</a>
-        <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear curation" aria-haspopup="dialog" disabled>Clear</button>
-        <input id="importFile" type="file" accept="application/json,.json" hidden>
-      </div>
-      <p id="curationResult" class="muted" role="status"></p>
-    </section>
     <details class="status-section">
       <summary>Diagnostics</summary>
+      <div class="diagnostics-share">
+        <div class="modal-actions">
+          <button id="btnCopyDiagnostics" class="btn" type="button">Copy diagnostics</button>
+          <span id="diagnosticsFeedback" class="form-feedback" role="status"></span>
+        </div>
+        <p class="muted">Share app health without paths, remote names, credentials, or raw logs.</p>
+        <textarea id="diagnosticsText" class="tag-input" aria-label="Diagnostics JSON" rows="6" readonly hidden></textarea>
+      </div>
       <div class="status-diagnostics">
         <section><h3>Server</h3><dl id="kv-server" class="kv"></dl></section>
         <section><h3>Window</h3><dl id="kv-window" class="kv"></dl></section>
@@ -208,6 +273,110 @@
       <summary>Log</summary>
       <pre id="log" class="log" tabindex="0" aria-label="Archive log"></pre>
     </details>
+  </dialog>
+
+  <dialog id="settingsPanel" class="status-panel settings-panel" aria-labelledby="settingsTitle">
+    <div class="status-head">
+      <h2 id="settingsTitle">Settings</h2>
+      <form method="dialog"><button class="btn" autofocus>Done</button></form>
+    </div>
+    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button id="settingsLibraryTab" role="tab" type="button" aria-controls="settingsLibrary" aria-selected="true">Library</button>
+      <button id="settingsPlaybackTab" role="tab" type="button" aria-controls="settingsPlayback" aria-selected="false" tabindex="-1">Playback</button>
+      <button id="settingsAppTab" role="tab" type="button" aria-controls="settingsApp" aria-selected="false" tabindex="-1">App</button>
+      <button id="settingsDataTab" role="tab" type="button" aria-controls="settingsData" aria-selected="false" tabindex="-1">Data &amp; backups</button>
+    </div>
+    <div class="settings-body">
+      <form id="settingsForm">
+        <fieldset id="settingsControls" class="settings-controls" disabled>
+          <section id="settingsLibrary" class="settings-section" role="tabpanel" aria-labelledby="settingsLibraryTab" tabindex="0">
+            <h3>Library source</h3>
+            <p id="settingsMountState" class="settings-health muted" role="status"></p>
+            <dl id="settingsSourceSummary" class="settings-summary kv" hidden>
+              <dt>In use</dt><dd id="settingsActiveSource"></dd>
+              <dt>Saved</dt><dd id="settingsSavedSource"></dd>
+            </dl>
+            <p id="settingsRestart" class="settings-notice" hidden>Restart Archive to use the saved source or disk cache settings.</p>
+            <p id="settingsConfigError" class="settings-notice" hidden></p>
+            <div data-source-fields></div>
+            <button class="btn" type="button" data-check-source>Check source</button>
+          </section>
+
+          <section id="settingsPlayback" class="settings-section" role="tabpanel" aria-labelledby="settingsPlaybackTab" tabindex="0" hidden>
+            <h3>Playback</h3>
+            <label class="settings-field">
+              <span>Default player</span>
+              <select class="select" name="player" aria-describedby="playerHint vlcAvailability">
+                <option value="built-in">Built-in player</option>
+                <option value="vlc">VLC media player</option>
+              </select>
+            </label>
+            <p id="playerHint" class="muted">Queue and resume are available in the built-in player.</p>
+            <label class="settings-field">
+              <span>VLC executable <small>(optional)</small></span>
+              <input class="tag-input" name="vlcPath" type="text" spellcheck="false" aria-describedby="vlcHint vlcAvailability">
+            </label>
+            <p id="vlcHint" class="muted">To use VLC, enter the full path to <code>vlc.exe</code>.</p>
+            <p id="vlcAvailability" class="muted"></p>
+            <div class="settings-toggles">
+              <label class="settings-toggle"><input name="autoplayNext" type="checkbox"><span><strong>Autoplay next</strong><small>Start the next video when the current one ends.</small></span></label>
+              <label class="settings-toggle"><input name="showUpNext" type="checkbox"><span><strong>Show Up Next</strong><small>Show the next video beside the built-in player.</small></span></label>
+            </div>
+          </section>
+
+          <section id="settingsApp" class="settings-section" role="tabpanel" aria-labelledby="settingsAppTab" tabindex="0" hidden>
+            <h3>App &amp; privacy</h3>
+            <div class="settings-toggles">
+              <label class="settings-toggle"><input name="blur" type="checkbox"><span><strong>Blur thumbnails</strong><small>Reveal a thumbnail on hover or keyboard focus.</small></span></label>
+              <label class="settings-toggle"><input id="chkScrub" name="hoverScrub" type="checkbox" aria-labelledby="settingsHoverTitle" aria-describedby="previewState"><span><strong id="settingsHoverTitle">Hover previews</strong><small id="previewState"></small></span></label>
+            </div>
+            <label class="settings-field">
+              <span>Open Archive in</span>
+              <select class="select" name="browserMode" aria-describedby="browserHint">
+                <option value="auto">Detected browser (app window)</option>
+                <option value="custom">Custom browser (app window)</option>
+                <option value="system">System browser (regular tab)</option>
+              </select>
+            </label>
+            <p id="browserHint" class="muted">Browser changes take effect the next time you launch Archive.</p>
+            <p id="systemBrowserWarning" class="settings-notice" hidden>The system browser opens a regular tab. Archive activity may appear in your browser history.</p>
+            <label id="settingsBrowserPath" class="settings-field" hidden>
+              <span>Browser executable</span>
+              <input class="tag-input" name="browserPath" type="text" spellcheck="false" aria-describedby="customBrowserHint" disabled>
+              <small id="customBrowserHint">Enter the full path to a supported Chromium browser executable.</small>
+            </label>
+            <dl id="settingsBrowserSummary" class="settings-summary kv" hidden>
+              <dt>Current launch</dt><dd id="settingsActiveBrowser"></dd>
+              <dt>Next launch</dt><dd id="settingsSavedBrowser"></dd>
+            </dl>
+          </section>
+        </fieldset>
+      </form>
+
+      <section id="settingsData" class="settings-section" role="tabpanel" aria-labelledby="settingsDataTab" tabindex="0" hidden>
+        <h3>Data &amp; backups</h3>
+        <p class="muted">Import or export Archive curation and saved views as JSON. These backups do not contain machine settings or video files.</p>
+        <section aria-labelledby="curationTitle">
+          <h4 id="curationTitle">Curation</h4>
+          <p id="curationInfo" class="muted"></p>
+          <div class="modal-actions">
+            <button id="btnImport" class="btn" type="button">Import</button>
+            <a id="btnExport" class="btn" href="/api/state/export" download>Export</a>
+            <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear curation" aria-haspopup="dialog" disabled>Clear</button>
+            <input id="importFile" type="file" accept="application/json,.json" hidden>
+          </div>
+          <p id="curationResult" class="muted" role="status"></p>
+        </section>
+      </section>
+    </div>
+    <div class="settings-footer">
+      <div id="settingsFeedback" class="form-feedback" role="status" tabindex="-1"></div>
+      <ul id="settingsChecks" class="settings-checks" aria-label="Settings check results" tabindex="0" hidden></ul>
+      <div class="modal-actions settings-actions">
+        <button id="settingsRetry" class="btn" type="button" hidden>Retry loading settings</button>
+        <button id="settingsSave" class="btn btn-primary" type="submit" form="settingsForm" disabled>Save changes</button>
+      </div>
+    </div>
 
     <dialog id="curationConfirm" class="tagdialog" aria-labelledby="curationConfirmTitle" aria-describedby="curationConfirmText">
       <h2 id="curationConfirmTitle">Clear curation?</h2>
@@ -231,8 +400,10 @@
   <dialog id="privacyCover" class="privacy-cover" aria-label="Privacy cover"></dialog>
 
   <script src="/search.js"></script>
+  <script src="/prefs.js"></script>
   <script src="/app.js"></script>
   <script src="/player.js"></script>
   <script src="/library.js"></script>
+  <script src="/settings.js"></script>
 </body>
 </html>

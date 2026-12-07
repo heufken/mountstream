@@ -29,7 +29,8 @@ test('release refresh ships repository files without tests or local data', (t) =
   const output = (name) => path.join(root, 'release', name);
   const read = (name) => fs.readFileSync(output(name), 'utf8');
   assert.equal(read('server.js'), 'source server.js');
-  for (const name of ['lib/state.js', 'public/app.js', 'public/icons.svg', '.gitignore', 'config.example.json', 'facets.example.json']) {
+  for (const name of ['lib/state.js', 'public/app.js', 'public/icons.svg', 'public/prefs.js', 'public/settings.js',
+    '.gitignore', 'config.example.json', 'facets.example.json']) {
     assert.equal(read(name), fs.readFileSync(path.join(root, name), 'utf8'));
   }
   for (const name of ['inter-latin.woff2', 'space-grotesk-latin.woff2', 'font-license.txt']) {
