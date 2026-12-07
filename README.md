@@ -13,7 +13,7 @@ of videos on a messy and cluttered `rclone` mount.
 
 ## if you're still interested
 
-- one icon opens the app and mounts the remote read-only. rescan refreshes the mount it started; quit unmounts it.
+- open a local folder or mount an `rclone` remote read-only. quit unmounts what the app started.
 - browse the folders and filenames you already have. the last scan still opens when the mount is down.
 - group likely copies across folders, even under different names. pick one to play or download. tags and progress stay with the video when it moves.
 - tag or hide things in bulk and save views, without touching the original files.
@@ -24,23 +24,26 @@ no npm install. no cloud service to sign up for. the server listens on `127.0.0.
 
 ## run it
 
-current build: `0.9.0`.
+current build: `0.10.0`.
 
-you'll need windows 10 or 11, node.js 18+, a configured `rclone` remote, `ffmpeg`,
-`ffprobe`, and helium or another chromium browser. the launcher uses the c#
-compiler from .net framework 4.x. vlc is optional.
+you'll need windows 10 or 11, node.js 18+, and a recent chromium browser.
+install `ffmpeg` and `ffprobe` for thumbnails, video details, and playback
+that needs remuxing. managed remotes also need winfsp and a configured
+`rclone` remote. vlc is optional.
 
-1. copy [`config.example.json`](config.example.json) to `config.json`.
-2. set `browserPath` to your browser executable. set `remote` if yours isn't
-   `gdrive-encrypted:`. if you change `driveLetter`, change `sourceRoot` to match.
-   keep `rclone`, `ffmpeg`, and `ffprobe` on `PATH` or set their paths in the config.
-3. run [`build-launcher.bat`](build-launcher.bat) to build `Archive.exe`.
-4. run `node server.js --doctor` and fix any `FAIL` lines.
-5. double-click `Archive.exe`. the first launch scans; later launches reuse the catalog.
-   use **rescan** after adding or changing files.
+![first-run library setup](screenshots/setup.png)
 
-turn on **hover scrub** in **status** to preview cards. the preview cache keeps
-up to 64 mib on disk and evicts the least recently used previews first.
+1. run [`build-launcher.bat`](build-launcher.bat) to build `Archive.exe`.
+   the launcher uses the c# compiler from .net framework 4.x.
+2. open `Archive.exe`. choose a local folder, an existing mount as a local
+   folder, or a remote for the app to mount.
+3. click **check source**, then **connect & scan**. setup saves `config.json`
+   locally. use **rescan** after adding or changing files.
+4. use [**settings**](screenshots/settings.png) to change the source, browser,
+   or player. turn on **hover previews** under **app** to preview cards.
+
+the preview cache keeps up to 64 mib and removes the least recently used
+previews first. `node server.js --doctor` checks your setup.
 
 folder, year, and extension filters work without setup. for custom source and
 series rules, copy [`facets.example.json`](facets.example.json) to `facets.json`
@@ -50,10 +53,10 @@ and edit it. `facets.json` stays local and is not included in release zips.
 <summary>optional video disk cache</summary>
 
 the managed mount streams without a video disk cache by default. if seeking or
-replay is slow, add `"--vfs-cache-mode=full"` to `rcloneExtraFlags` in
-`config.json` and restart. the cache uses `rcloneCacheDir` and targets `5G`
-unless you set `rcloneCacheMaxSize`. open files can push it above that target.
-existing cache files and external mounts are left alone.
+replay is slow, turn on **settings → library → use disk cache**, then restart.
+the cache uses `rcloneCacheDir` and targets `5G` unless you set
+`rcloneCacheMaxSize`. open files can push it above that target. the app does
+not delete old cache files or change the cache on an existing mount.
 
 </details>
 
@@ -64,8 +67,12 @@ quit and back up `data\` before replacing program files. keep `config.json`,
 `facets.json`, `data\`, `thumbs\`, `previews\`, and `profile\`. rebuild the launcher
 if `Archive.cs` changed.
 
+if asked to upgrade an older catalog, **reuse previous scan** only for the same
+folder or remote and subfolder. otherwise choose **rebuild**. keep
+`data\library.staging.json` if present so an interrupted scan can resume.
+
 favorites, tags, and playback history live in `data\state.json`. daily backups
-are in `data\backups\`. use **status → curation** to export or restore state.
+are in `data\backups\`. use **settings → data & backups** to export or restore state.
 
 </details>
 
@@ -88,6 +95,10 @@ are in `data\backups\`. use **status → curation** to export or restore state.
 
 ## source checkout
 
-`node --test` runs the tests. `node package-release.js` prepares `release/` without
-tests, local settings, runtime data, or the built launcher. zip its contents for
-a github release. don't commit `release/`.
+`node --test tests/*.test.js` runs the tests from a source checkout.
+`node package-release.js` prepares `release/` without tests, local settings,
+runtime data, or the built launcher. zip the contents of `release/` for
+distribution. don't commit it. github's automatic source archives are snapshots
+of the repo and include tests.
+
+code: [mit license](LICENSE). bundled fonts: [separate license](public/font-license.txt).
