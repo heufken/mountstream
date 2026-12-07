@@ -1,4 +1,8 @@
 {
+  "sourceMode": "",
+  "browserMode": "auto",
   "browserPath": "",
+  "vlcPath": "",
+  "diskCache": false,
   "rcloneCacheDir": "./rclone-cache"
 }

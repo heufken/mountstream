@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const release = path.join(__dirname, 'release');
-const dirs = ['lib', 'public'];
+const dirs = ['lib', 'public', 'screenshots'];
 const files = new Set([
-  '.gitignore', 'Archive.cs', 'archive.ico', 'build-launcher.bat', 'README.md',
+  '.gitignore', 'Archive.cs', 'archive.ico', 'build-launcher.bat', 'LICENSE', 'README.md',
   'config.example.json', 'facets.example.json', 'server.js',
+  ...['setup.png', 'settings.png'].map((name) => path.join('screenshots', name)),
   ...['auth', 'config', 'doctor', 'facets', 'library', 'log', 'media', 'mount',
     'previews', 'scanner', 'state', 'util'].map((name) => path.join('lib', name + '.js')),
   ...['app.js', 'icons.svg', 'index.html', 'library.js', 'player.js', 'prefs.js', 'search.js', 'settings.js', 'style.css',

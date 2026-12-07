@@ -1,0 +1,24 @@
+name: Windows checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build launcher
+        shell: pwsh
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /out:Archive.exe /win32icon:archive.ico /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll Archive.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run source tests
+        run: node --test tests/*.test.js
+      - name: Build clean source release
+        run: node package-release.js
