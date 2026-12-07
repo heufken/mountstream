@@ -116,6 +116,19 @@
   <main id="libraryMain" class="library shell" hidden>
     <h1 id="libraryTitle" tabindex="-1">Library</h1>
     <p class="library-count muted" id="resultInfo" role="status">Loading library...</p>
+    <section id="catalogUpgrade" class="catalog-upgrade" aria-labelledby="catalogUpgradeTitle"
+      aria-describedby="catalogUpgradeHelp" hidden>
+      <h2 id="catalogUpgradeTitle">Choose how to update your index</h2>
+      <p>Archive built the previous index before it tracked which source it came from.</p>
+      <p id="catalogUpgradeTarget"></p>
+      <p id="catalogUpgradeHelp">Choose <strong>Reuse previous scan</strong> only if this is the exact same
+        <span id="catalogUpgradeSourceType"></span> as before. Otherwise, choose <strong>Rebuild</strong>.</p>
+      <div class="catalog-upgrade-actions">
+        <button id="btnCatalogReuse" class="btn" type="button" aria-describedby="catalogUpgradeHelp">Reuse previous scan</button>
+        <button id="btnCatalogRebuild" class="btn" type="button">Rebuild</button>
+      </div>
+    </section>
+    <p id="catalogUpgradeError" class="catalog-upgrade-error" role="alert"></p>
     <div class="library-bar">
       <div class="collections" role="group" aria-label="Collections">
         <button id="btnAll" class="btn" type="button" aria-pressed="true">All videos</button>

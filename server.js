@@ -118,6 +118,9 @@ function statusSnapshot() {
     busy: Array.from(busy.values()),
     mount: state.mount,
     scan: state.scan,
+    catalogUpgrade: sourceInitialized && scanner.catalogUpgradePending()
+      ? { kind: cfg.sourceMode, source: cfg.sourceMode === 'rclone' ? cfg.remote : cfg.sourceRoot }
+      : null,
     libraryRevision,
     previews: previews.status(),
     state: store.status(),
@@ -561,9 +564,17 @@ async function handleRequest(req, res) {
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
     if (!sourceReady()) return sendJson(res, 503, { error: 'Library source is unavailable' });
     if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
+    const legacyDecision = url.searchParams.get('legacy');
+    if (legacyDecision !== null && legacyDecision !== 'reuse' && legacyDecision !== 'rebuild') {
+      return sendJson(res, 400, { error: 'Choose Reuse previous scan or Rebuild.' });
+    }
+    if (scanner.catalogUpgradePending() !== (legacyDecision !== null)) {
+      return sendJson(res, 409, { error: legacyDecision === null
+        ? 'Choose how to upgrade the previous catalog first.' : 'The previous catalog no longer needs an upgrade choice.' });
+    }
     previews.cancel();
     sendJson(res, 202, { ok: true, started: true });
-    scanner.start({ refresh: true })
+    scanner.start({ refresh: true, legacyDecision: legacyDecision ?? undefined })
       .catch((e) => log.error('Rescan failed', e));
     return undefined;
   }
@@ -690,7 +701,7 @@ async function boot() {
     broadcast('status', statusSnapshot());
     return;
   }
-  if (shuttingDown || !sourceReady()) return;
+  if (shuttingDown || !sourceReady() || scanner.catalogUpgradePending()) return;
   try {
     if (!scanner.getLibrary().scannedAt) await scanner.start();
   } catch (e) {

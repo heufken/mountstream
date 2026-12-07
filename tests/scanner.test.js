@@ -137,11 +137,12 @@ test('a same-drive remote switch stages new paths and resumes after cancellation
   assert.equal(result.cached, 1);
   assert.equal(result.hashed, 0);
   assert.deepEqual(scanner.compact().videos.map((video) => video.id), [replacement]);
+  assert.equal(scanner.compact().videos[0].durationSec, null);
   assert.equal(library.load(next).fileIndex['copy.mp4'].id, replacement);
   assert.equal(library.load(next, true), null);
 });
 
-test('a legacy managed catalog survives failed replacement and publishes on success', async (t) => {
+test('a legacy rebuild survives failed replacement and publishes on success', async (t) => {
   const { cfg } = await fixture(t);
   const completed = path.join(cfg.dataDir, 'library.json');
   const original = fs.readFileSync(completed);
@@ -149,13 +150,14 @@ test('a legacy managed catalog survives failed replacement and publishes on succ
   fs.rmSync(next.sourceRoot, { recursive: true });
   scanner.init(next, {});
   assert.equal(scanner.compact().count, 0);
-  assert.match((await scanner.start()).error, /Cannot read/);
+  assert.match((await scanner.start({ legacyDecision: 'rebuild' })).error, /Cannot read/);
   assert.deepEqual(fs.readFileSync(completed), original);
 
   fs.mkdirSync(next.sourceRoot);
   let rejectPublish = true;
   failWhen(t, fs, 'renameSync', (_, to) => rejectPublish && to === completed);
   scanner.init(next, {});
+  assert.equal(scanner.catalogUpgradePending(), false);
   assert.match((await scanner.start()).error, /synthetic scan failure/);
   assert.deepEqual(fs.readFileSync(completed), original);
   assert.equal(scanner.getLibrary().scannedAt, 0);
@@ -167,8 +169,154 @@ test('a legacy managed catalog survives failed replacement and publishes on succ
   assert.deepEqual(library.load(next).videos, {});
 });
 
+test('legacy reuse keeps a keyed stage and only adopts paths after a complete listing', async (t) => {
+  const { cfg, abs, before } = await fixture(t);
+  fs.unlinkSync(abs('added.mp4'));
+  fs.unlinkSync(abs('replace.mp4'));
+  const next = { ...cfg, sourceMode: 'rclone', remote: 'fixture:' };
+  const target = abs('target.mp4');
+  const row = before.fileIndex['target.mp4'];
+  fs.writeFileSync(target, 'x'.repeat(row.size));
+  row.mtimeMs = Math.round(fs.statSync(target).mtimeMs);
+  before.videos[row.id].paths[0].mtimeMs = row.mtimeMs;
+  before.root = before.root.toUpperCase() + '/';
+  library.save(cfg, before);
+  const completed = path.join(cfg.dataDir, 'library.json');
+  const original = fs.readFileSync(completed);
+
+  const stage = library.load(next);
+  const targetId = await contentId(target, row.size);
+  stage.fileIndex['target.mp4'] = { ...row, id: targetId };
+  stage.videos[targetId] = { id: targetId, durationSec: 2, paths: [] };
+  Object.assign(stage.scan, { state: 'cancelled', phase: 'identify', done: 1, total: 3 });
+  library.save(next, stage, 'stage');
+  fs.writeFileSync(path.join(cfg.thumbsDir, targetId + '.jpg'), 'fixture');
+  const media = t.mock.method(cp, 'spawn', () => { throw new Error('Invalid data found'); });
+  let refreshFails = true;
+  const refresh = t.mock.method(mount, 'refresh', async () => {
+    if (refreshFails) throw new Error('fixture refresh unavailable');
+  });
+  let listingFails = true;
+  failWhen(t, fs.promises, 'readdir', (file) => listingFails && file === abs('nested'));
+
+  const state = {};
+  scanner.init(next, state);
+  assert.equal(scanner.catalogUpgradePending(), true);
+  assert.equal(scanner.compact().count, 0);
+  await assert.rejects(scanner.start(), { code: 'CATALOG_UPGRADE_PENDING' });
+  await assert.rejects(scanner.start({ legacyDecision: 'other' }), /Invalid catalog upgrade choice/);
+  assert.equal(refresh.mock.callCount(), 0);
+  const failed = await scanner.start({ legacyDecision: 'reuse' });
+  assert.match(failed.error, /refresh required.+fixture refresh unavailable/);
+  assert.match(state.detail, /fixture refresh unavailable/);
+  assert.deepEqual(fs.readFileSync(completed), original);
+  assert.equal(scanner.catalogUpgradePending(), true);
+
+  scanner.init(next, {});
+  assert.equal(scanner.catalogUpgradePending(), true);
+  refreshFails = false;
+  const partial = await scanner.start({ legacyDecision: 'reuse' });
+  assert.match(partial.error, /^Partial scan:/);
+  assert.equal(partial.hashed, 1);
+  assert.equal(scanner.compact().count, 0);
+  assert.deepEqual(fs.readFileSync(completed), original);
+
+  listingFails = false;
+  const result = await scanner.start();
+  assert.equal(result.ok, true);
+  assert.equal(result.hashed, 0);
+  assert.equal(result.cached, 3);
+  assert.equal(media.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 3);
+  const clean = library.load(next);
+  assert.equal(clean.fileIndex['target.mp4'].id, targetId);
+  assert.equal(clean.fileIndex[BLOCKED].id, before.fileIndex[BLOCKED].id);
+  assert.equal(clean.fileIndex['deleted.mp4'], undefined);
+  assert.equal(clean.videos[before.fileIndex['deleted.mp4'].id], undefined);
+  assert.equal(library.load(next, true), null);
+});
+
+test('a cancelled reuse choice refreshes again after restart and hashes changed files', async (t) => {
+  const { cfg, before } = await fixture(t);
+  const next = { ...cfg, sourceMode: 'rclone', remote: 'fixture:' };
+  const completed = path.join(cfg.dataDir, 'library.json');
+  const original = fs.readFileSync(completed);
+  let refreshFails = false;
+  const refresh = t.mock.method(mount, 'refresh', async () => {
+    if (refreshFails) throw new Error('fixture refresh unavailable');
+  });
+  let stopping;
+  scanner.init(next, {}, {
+    onProgress(scan) {
+      if (scan.state === 'scanning' && scan.phase === 'identify') stopping = scanner.stop('cancelled');
+    },
+  });
+  assert.equal((await scanner.start({ legacyDecision: 'reuse' })).state, 'cancelled');
+  assert.equal(await stopping, true);
+  assert.deepEqual(fs.readFileSync(completed), original);
+
+  scanner.init(next, {});
+  assert.equal(scanner.catalogUpgradePending(), false);
+  await assert.rejects(scanner.start({ legacyDecision: 'rebuild' }), /Invalid catalog upgrade choice/);
+  refreshFails = true;
+  assert.match((await scanner.start()).error, /refresh required.+fixture refresh unavailable/);
+  assert.deepEqual(fs.readFileSync(completed), original);
+  assert.equal(scanner.compact().count, 0);
+  refreshFails = false;
+  const result = await scanner.start();
+  assert.equal(result.ok, true);
+  assert.equal(result.hashed, 2);
+  assert.equal(result.cached, 3);
+  assert.equal(result.probed, 0);
+  assert.equal(refresh.mock.callCount(), 3);
+  const clean = library.load(next);
+  assert.equal(clean.fileIndex['replace.mp4'].id, before.fileIndex['target.mp4'].id);
+  assert.equal(clean.fileIndex['added.mp4'].id, before.fileIndex[BLOCKED].id);
+  assert.equal(clean.fileIndex['deleted.mp4'], undefined);
+});
+
+for (const scenario of ['legacy rebuild', 'source switch']) {
+  test(`${scenario} hashes current paths before reusing healthy metadata by ID`, async (t) => {
+    const legacy = scenario === 'legacy rebuild';
+    const { cfg, abs, before } = await fixture(t, 0, legacy ? {} : {
+      sourceMode: 'rclone', remote: 'fixture:old',
+    });
+    for (const name of fs.readdirSync(cfg.sourceRoot)) {
+      if (name !== 'target.mp4') fs.rmSync(abs(name), { recursive: true });
+    }
+    const id = before.fileIndex['target.mp4'].id;
+    const metadata = before.videos[id];
+    Object.assign(metadata, {
+      name: 'old name', width: 640, vcodec: 'h264', metaAt: 2, addedAt: 4,
+      thumbFailures: 3, thumbError: 'old error', thumbTransient: false, thumbFailedAt: 5,
+    });
+    before.fileIndex['old-target.mp4'] = before.fileIndex['target.mp4'];
+    metadata.paths.push({ ...metadata.paths[0], rel: 'old-target.mp4' });
+    library.save(cfg, before);
+
+    const next = { ...cfg, sourceMode: 'rclone', remote: 'fixture:new' };
+    scanner.init(next, {});
+    assert.equal(scanner.catalogUpgradePending(), legacy);
+    assert.equal(scanner.compact().count, 0);
+    const result = await scanner.start(legacy ? { legacyDecision: 'rebuild' } : undefined);
+    assert.equal(result.ok, true);
+    assert.equal(result.hashed, 1);
+    assert.equal(result.cached, 0);
+    assert.equal(result.probed, 0);
+    const [video] = scanner.compact().videos;
+    assert.equal(video.id, id);
+    assert.equal(video.name, 'target');
+    assert.equal(video.width, 640);
+    assert.equal(video.vcodec, 'h264');
+    assert.equal(video.metaAt, 2);
+    assert.equal(video.addedAt, 4);
+    assert.equal(video.thumbError, null);
+    assert.deepEqual(video.paths.map((p) => p.rel), ['target.mp4']);
+  });
+}
+
 test('a local rescan skips rclone refresh and junctions outside the library', async (t) => {
-  const { cfg, abs } = await fixture(t);
+  const { cfg, abs } = await fixture(t, 0, { sourceMode: 'local' });
   fs.rmSync(cfg.sourceRoot, { recursive: true });
   fs.mkdirSync(cfg.sourceRoot);
   const outside = path.join(cfg.sourceRoot, '..', 'outside');
@@ -176,7 +324,7 @@ test('a local rescan skips rclone refresh and junctions outside the library', as
   fs.writeFileSync(path.join(outside, 'escaped.mp4'), 'outside');
   fs.symlinkSync(outside, abs('linked'), 'junction');
   const refresh = t.mock.method(mount, 'refresh', async () => {});
-  scanner.init({ ...cfg, sourceMode: 'local' }, {});
+  scanner.init(cfg, {});
 
   const result = await scanner.start({ refresh: true });
   assert.equal(result.ok, true);

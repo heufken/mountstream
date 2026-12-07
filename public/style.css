@@ -114,6 +114,14 @@ body:has(dialog[open]) { overflow: hidden; }
 .library { min-width: 0; padding-block: 24px 46px; }
 .library h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -.05em; font-weight: 600; }
 .library-count { margin: 2px 0 12px; font-size: 13px; }
+.catalog-upgrade { margin-block: 12px; padding: 12px 16px; border: 1px solid var(--line);
+  border-inline-start: 2px solid var(--warn); border-radius: var(--radius-sm); background: var(--panel); }
+.catalog-upgrade h2 { margin: 0; font-size: 16px; }
+.catalog-upgrade p { margin: 4px 0; overflow-wrap: anywhere; }
+.catalog-upgrade-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.catalog-upgrade-actions > .btn { min-height: 36px; }
+.catalog-upgrade-error { margin: 0; color: var(--bad); overflow-wrap: anywhere; }
+.catalog-upgrade-error:not(:empty) { margin-block: 0 12px; }
 .library-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; border-bottom: 1px solid var(--line); }
 .collections { align-self: stretch; align-items: stretch; gap: 17px; }
 .collections > .btn { min-height: 43px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;

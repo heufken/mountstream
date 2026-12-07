@@ -9,6 +9,7 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
+const { contentId } = require('../lib/util');
 
 async function until(check) {
   const deadline = Date.now() + 4000;
@@ -29,23 +30,11 @@ async function freePort() {
   return port;
 }
 
-test('local setup checks, indexes and streams without rclone; settings persist separately', { skip: process.platform !== 'win32', timeout: 9000 }, async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-setup-'));
-  const source = path.join(root, 'local private media');
-  fs.mkdirSync(source);
-  const content = Buffer.from('synthetic test media');
-  fs.writeFileSync(path.join(source, 'private clip.mp4'), content);
+function archiveFixture(t, root, port) {
   for (const name of ['lib', 'server.js']) fs.cpSync(path.join(__dirname, '..', name), path.join(root, name), { recursive: true });
-  const basePort = await freePort();
-  const base = 'http://127.0.0.1:' + basePort;
-  const cfgFile = path.join(root, 'config.json');
-  const initial = {
-    port: basePort, rcPort: basePort === 47832 ? 47833 : 47832, sourceMode: '',
-    rclonePath: 'missing-rclone', ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe',
-    scanRetryDelayMs: 0,
-  };
-  fs.writeFileSync(cfgFile, JSON.stringify(initial));
+  const base = 'http://127.0.0.1:' + port;
   let child;
+  let cookie;
   async function stop() {
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
@@ -60,13 +49,31 @@ test('local setup checks, indexes and streams without rclone; settings persist s
     const key = fs.readFileSync(path.join(root, 'data', 'launch.key'), 'utf8');
     const signedIn = await fetch(base + '/launch?k=' + encodeURIComponent(key), { redirect: 'manual' });
     assert.equal(signedIn.status, 302);
-    return signedIn.headers.get('set-cookie').split(';')[0];
+    cookie = signedIn.headers.get('set-cookie').split(';')[0];
   }
-  let cookie = await launch();
   const request = (p, method = 'GET', data, extra) => fetch(base + p, {
     method, headers: { Cookie: cookie, 'X-Archive': '1', 'Content-Type': 'application/json', ...extra },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
+  return { base, launch, request, stop };
+}
+
+test('local setup checks, indexes and streams without rclone; settings persist separately', { skip: process.platform !== 'win32', timeout: 9000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-setup-'));
+  const source = path.join(root, 'local private media');
+  fs.mkdirSync(source);
+  const content = Buffer.from('synthetic test media');
+  fs.writeFileSync(path.join(source, 'private clip.mp4'), content);
+  const basePort = await freePort();
+  const { base, launch, request, stop } = archiveFixture(t, root, basePort);
+  const cfgFile = path.join(root, 'config.json');
+  const initial = {
+    port: basePort, rcPort: basePort === 47832 ? 47833 : 47832, sourceMode: '',
+    rclonePath: 'missing-rclone', ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe',
+    scanRetryDelayMs: 0,
+  };
+  fs.writeFileSync(cfgFile, JSON.stringify(initial));
+  await launch();
   assert.equal((await fetch(base + '/api/settings')).status, 401);
   const unconfigured = await (await request('/api/settings')).json();
   assert.equal(unconfigured.configured, false);
@@ -100,10 +107,56 @@ test('local setup checks, indexes and streams without rclone; settings persist s
   assert.doesNotMatch(support, /private|missing-rclone|launch\.key/);
 
   await stop();
-  cookie = await launch();
+  await launch();
   const reopened = await (await request('/api/settings')).json();
   assert.equal(reopened.active.browserMode, 'system');
   assert.equal(reopened.nextLaunchRequired, false);
   assert.equal(reopened.prefs.hoverScrub, true);
   assert.equal(reopened.prefs.autoplayNext, false);
+});
+
+test('older catalog waits for an explicit upgrade choice before publishing', { skip: process.platform !== 'win32', timeout: 9000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-upgrade-'));
+  const port = await freePort();
+  const { launch, request } = archiveFixture(t, root, port);
+  const source = path.join(root, 'videos');
+  const data = path.join(root, 'data');
+  const thumbs = path.join(root, 'thumbs');
+  for (const dir of [source, data, thumbs]) fs.mkdirSync(dir);
+  const cfg = { sourceMode: 'local', sourceRoot: source, port, rcPort: port === 47832 ? 47833 : 47832,
+    ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe', scanRetryDelayMs: 0 };
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify(cfg));
+
+  const rel = 'clip.mp4';
+  const clip = path.join(source, rel);
+  fs.writeFileSync(clip, 'older catalog test media');
+  const { size, mtimeMs: modified } = fs.statSync(clip);
+  const mtimeMs = Math.round(modified);
+  const id = await contentId(clip, size);
+  fs.writeFileSync(path.join(thumbs, id + '.jpg'), 'existing thumbnail');
+  const old = {
+    version: 1, root: source, scannedAt: 1,
+    fileIndex: { [rel]: { id, size, mtimeMs } },
+    videos: { [id]: { id, name: 'clip', size, durationSec: 21, hasThumb: true, paths: [{ rel, ext: 'mp4', mtimeMs }] } },
+  };
+  const file = path.join(data, 'library.json');
+  const original = JSON.stringify(old);
+  fs.writeFileSync(file, original);
+
+  await launch();
+  const getStatus = async () => (await request('/api/status')).json();
+  await until(async () => (await getStatus()).mount.state === 'local');
+  assert.deepEqual((await getStatus()).catalogUpgrade, { kind: 'local', source });
+  assert.deepEqual((await (await request('/api/library')).json()).videos, []);
+  assert.equal((await request('/api/rescan', 'POST')).status, 409);
+  assert.equal((await request('/api/rescan?legacy=typo', 'POST')).status, 400);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+
+  assert.equal((await request('/api/rescan?legacy=reuse', 'POST')).status, 202);
+  await until(async () => (await getStatus()).scan.state === 'done');
+  assert.equal((await getStatus()).catalogUpgrade, null);
+  const catalog = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(catalog.sourceKey);
+  assert.equal(catalog.videos[id].durationSec, 21);
+  assert.equal((await request('/api/rescan?legacy=rebuild', 'POST')).status, 409);
 });

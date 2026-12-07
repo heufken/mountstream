@@ -21,6 +21,11 @@
   const scanStop = $('scanStop');
   const scanSummary = $('scanSummary');
   const scanAnnouncement = $('scanAnnouncement');
+  const catalogUpgradeNotice = $('catalogUpgrade');
+  const catalogUpgradeError = $('catalogUpgradeError');
+  const catalogReuseBtn = $('btnCatalogReuse');
+  const catalogRebuildBtn = $('btnCatalogRebuild');
+  const catalogChoiceButtons = [catalogReuseBtn, catalogRebuildBtn];
   const coverEl = $('privacyCover');
 
   let es = null;
@@ -31,6 +36,7 @@
   let quitErrorPending = false;
   let scanState = '';
   let scanRequest = '';
+  let catalogUpgrade = null;
   let scanFeedback = '';
   let scanFeedbackTimer;
   let scanMotion;
@@ -147,10 +153,32 @@
     return scanState === 'starting' || scanState === 'scanning';
   }
 
+  function renderCatalogUpgrade(upgrade) {
+    catalogUpgrade = upgrade;
+    if (upgrade) {
+      const remote = upgrade.kind === 'rclone';
+      const target = `${remote ? 'Current remote' : 'Current folder'}: ${upgrade.source}`;
+      const el = $('catalogUpgradeTarget');
+      if (el.textContent !== target) {
+        el.textContent = target;
+        $('catalogUpgradeSourceType').textContent = remote ? 'remote and subfolder' : 'folder';
+      }
+    } else if (catalogUpgradeNotice.contains(document.activeElement)) {
+      $('libraryTitle').focus();
+    }
+    catalogUpgradeNotice.hidden = !upgrade;
+  }
+
   function syncScanButton(requestedStart = false) {
     const stopping = !stopped && (scanState === 'stopping' || scanRequest === 'stop');
     const busy = !stopped && (scanning() || stopping);
     const starting = !stopped && (scanState === 'starting' || (!busy && scanRequest === 'start'));
+    const choiceRequired = !!catalogUpgrade && !busy;
+    const choiceDisabled = stopped || busy || !!scanRequest;
+    for (const button of catalogChoiceButtons) {
+      if (choiceDisabled) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
     const label = stopping ? 'Stopping…' : scanFeedback ||
       (starting ? 'Starting…' : busy ? 'Scanning…' : 'Rescan');
     const glyph = stopping ? 'stop' : scanFeedback
@@ -176,10 +204,11 @@
     const announcement = label === 'Rescan' ? '' : label;
     if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
     scanStop.hidden = !busy || stopping || !!scanRequest;
-    rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label : 'Check for new or changed files';
+    rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label
+      : choiceRequired ? 'Choose how to update your index in the library' : 'Check for new or changed files';
     rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
-    if (stopped || stopping || scanRequest) rescanBtn.setAttribute('aria-disabled', 'true');
+    if (stopped || stopping || scanRequest || choiceRequired) rescanBtn.setAttribute('aria-disabled', 'true');
     else rescanBtn.removeAttribute('aria-disabled');
     if (from) scanCollapse = collapsePill(rescanBtn, from);
   }
@@ -198,6 +227,9 @@
       const initialDone = !scanState && s.state === 'done' && scanRequest !== 'start';
       scanState = s.state;
       showScanFeedback(initialDone ? '' : SCAN_RESULTS[scanState] || '');
+      if (catalogUpgrade && scanState === 'error') {
+        catalogUpgradeError.textContent = s.detail || 'Scan failed. Try again.';
+      }
     }
     syncScanButton();
     const summary = s.detail || 'Scanner ready';
@@ -241,6 +273,7 @@
       ['Managed by Archive', s.mount.managed ? 'yes' : 'no'],
       ['Directory refresh', s.mount.refreshWarning || '-'],
     ]);
+    renderCatalogUpgrade(s.catalogUpgrade);
     renderScan(s.scan);
     window.dispatchEvent(new CustomEvent('archive:status', { detail: s }));
   }
@@ -339,10 +372,42 @@
     fetch('/api/ping', { method: 'POST', headers: { 'X-Archive': '1' } }).catch(() => { /* handled by diagnose() */ });
   }, 10000);
 
+  async function applyCatalogUpgrade(choice, button) {
+    if (!catalogUpgrade || button.hasAttribute('aria-disabled')) return;
+    scanRequest = 'start';
+    catalogUpgradeError.textContent = '';
+    showScanFeedback('');
+    syncScanButton(true);
+    try {
+      const res = await fetch('/api/rescan?legacy=' + choice, {
+        method: 'POST', headers: { 'X-Archive': '1' },
+      });
+      if (res.ok) return;
+      const data = await res.json().catch(() => null);
+      catalogUpgradeError.textContent = data?.error || `Could not update the index (${res.status}).`;
+    } catch (_) {
+      catalogUpgradeError.textContent = 'Could not reach Archive to update the index. Try again.';
+      return;
+    } finally {
+      scanRequest = '';
+      syncScanButton();
+    }
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      if (res.ok && !stopped) renderStatus(await res.json());
+    } catch (_) {
+      // Keep the request error visible; the event stream can still refresh the choice.
+    }
+  }
+
+  catalogReuseBtn.addEventListener('click', () => applyCatalogUpgrade('reuse', catalogReuseBtn));
+  catalogRebuildBtn.addEventListener('click', () => applyCatalogUpgrade('rebuild', catalogRebuildBtn));
+
   rescanBtn.addEventListener('click', async () => {
     if (rescanBtn.hasAttribute('aria-disabled')) return;
     const stop = scanning();
     scanRequest = stop ? 'stop' : 'start';
+    catalogUpgradeError.textContent = '';
     showScanFeedback('');
     syncScanButton(!stop);
     const error = stop ? 'Could not stop scan' : 'Rescan failed';
