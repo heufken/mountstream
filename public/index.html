@@ -28,14 +28,16 @@
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#status"/></svg>
           <span id="statusHealth" class="status-health" aria-hidden="true">Connecting...</span>
         </button>
-        <button id="btnSettings" class="btn" type="button" aria-controls="settingsPanel" aria-haspopup="dialog" aria-expanded="false">
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg>Settings
+        <button id="btnSettings" class="btn" type="button" aria-label="Settings" title="Settings" aria-controls="settingsPanel" aria-haspopup="dialog" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg><span>Settings</span>
         </button>
         <span id="statusAnnouncement" class="sr-only" role="status">Connecting...</span>
-        <button id="btnRescan" class="btn" type="button" title="Check for new or changed files" hidden>
-          <span id="scanContent" class="scan-content">
+        <button id="btnRescan" class="btn" type="button" aria-label="Rescan" title="Check for new or changed files" hidden>
+          <span id="scanContent" class="scan-content" aria-hidden="true">
             <svg class="icon scan-icon" aria-hidden="true"><use href="/icons.svg#rescan"/></svg>
-            <span id="scanLabel">Rescan</span><span id="scanStop" class="scan-stop" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#stop"/></svg>Stop</span>
+            <span id="scanLabel" class="scan-label">Rescan</span>
+            <span id="scanProgress" class="scan-progress" hidden></span>
+            <span id="scanStop" class="scan-stop" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#stop"/></svg>Stop</span>
           </span>
         </button>
         <span id="scanAnnouncement" class="sr-only" role="status"></span>
@@ -141,28 +143,32 @@
         </div>
       </div>
       <div class="library-tools">
-        <select id="sort" class="select select-trigger" aria-label="Sort videos">
-          <button type="button"><selectedcontent></selectedcontent><svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
-          <option value="path">File order</option>
-          <option value="newest">Newest</option>
-          <option value="oldest">Oldest</option>
-          <option value="largest">Largest</option>
-          <option value="smallest">Smallest</option>
-          <option value="longest">Longest</option>
-          <option value="shortest">Shortest</option>
-          <option value="recent">Recently played</option>
-          <option value="shuffle">Shuffle</option>
-        </select>
-        <button id="btnShuffle" class="btn icon-btn" type="button" aria-label="Shuffle videos" title="Re-roll shuffle"><svg class="icon" aria-hidden="true"><use href="/icons.svg#shuffle"/></svg></button>
-        <div class="seg" role="group" aria-label="Library layout">
-          <button id="btnViewGrid" class="btn" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"/></svg>Grid</button>
-          <button id="btnViewList" class="btn" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#list"/></svg>List</button>
+        <div class="sort-tools" role="group" aria-label="Sort order">
+          <select id="sort" class="select select-trigger" aria-label="Sort videos">
+            <button type="button"><selectedcontent></selectedcontent><svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+            <option value="path">File order</option>
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="largest">Largest</option>
+            <option value="smallest">Smallest</option>
+            <option value="longest">Longest</option>
+            <option value="shortest">Shortest</option>
+            <option value="recent">Recently played</option>
+            <option value="shuffle">Shuffle</option>
+          </select>
+          <button id="btnShuffle" class="btn icon-btn" type="button" aria-label="Shuffle videos" title="Shuffle videos"><svg class="icon" aria-hidden="true"><use href="/icons.svg#shuffle"/></svg></button>
         </div>
-        <button id="btnView" class="btn menu-trigger" type="button" popovertarget="viewMenu" aria-label="View" title="Thumbnail size">View<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
-        <div id="viewMenu" class="pop-menu" popover aria-label="Thumbnail size">
-          <button class="option" type="button" data-density="20" aria-pressed="false">Large</button>
-          <button class="option" type="button" data-density="40" aria-pressed="false">Balanced</button>
-          <button class="option" type="button" data-density="65" aria-pressed="false">Compact</button>
+        <div class="view-tools" role="group" aria-label="Appearance">
+          <div class="seg" role="group" aria-label="Library layout">
+            <button id="btnViewGrid" class="btn" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#grid"/></svg>Grid</button>
+            <button id="btnViewList" class="btn" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#list"/></svg>List</button>
+          </div>
+          <button id="btnView" class="btn menu-trigger" type="button" popovertarget="viewMenu" aria-label="Thumbnail size" title="Thumbnail size">Size<svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
+          <div id="viewMenu" class="pop-menu" popover aria-label="Thumbnail size">
+            <button class="option" type="button" data-density="20" aria-pressed="false">Large</button>
+            <button class="option" type="button" data-density="40" aria-pressed="false">Balanced</button>
+            <button class="option" type="button" data-density="65" aria-pressed="false">Compact</button>
+          </div>
         </div>
         <button id="btnFilters" class="btn btn-toggle" type="button" aria-controls="facets" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#filter"/></svg>Filters<span id="filterCount" aria-hidden="true" hidden></span></button>
       </div>
@@ -264,6 +270,7 @@
       <strong id="statusHealthDetail">Connecting...</strong>
       <span id="libState" class="muted"></span>
       <p id="scanSummary"></p>
+      <p id="scanRecovery" class="muted" hidden></p>
     </div>
     <details class="status-section">
       <summary>Diagnostics</summary>

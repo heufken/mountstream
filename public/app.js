@@ -18,8 +18,10 @@
   const scanIcon = scanContent.querySelector('use');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const scanLabel = $('scanLabel');
+  const scanProgress = $('scanProgress');
   const scanStop = $('scanStop');
   const scanSummary = $('scanSummary');
+  const scanRecovery = $('scanRecovery');
   const scanAnnouncement = $('scanAnnouncement');
   const catalogUpgradeNotice = $('catalogUpgrade');
   const catalogUpgradeError = $('catalogUpgradeError');
@@ -34,8 +36,9 @@
   let lastSeq = 0;
   let privacy = { coverKey: 'Backquote', blurThumbsByDefault: false };
   let quitErrorPending = false;
-  let scanState = '';
+  let scan = {};
   let scanRequest = '';
+  let scanRequestError = '';
   let catalogUpgrade = null;
   let scanFeedback = '';
   let scanFeedbackTimer;
@@ -49,6 +52,10 @@
     done: 'Scan complete', cancelled: 'Scan stopped', interrupted: 'Scan interrupted',
     stalled: 'Scan stalled', error: 'Scan failed',
   };
+  const SCAN_PHASES = {
+    refresh: 'Refreshing…', enumerate: 'Finding files…', identify: 'Reading files',
+    enrich: 'Indexing videos', 'retry-hash': 'Retrying files', 'retry-enrich': 'Retrying videos',
+  };
 
   function collapsePill(button, from) {
     if (!from) return;
@@ -60,7 +67,7 @@
   }
 
   function setStatusPill(kind, text, brief = kind === 'ok') {
-    const textChanged = statusHealth.textContent !== text;
+    const textChanged = statusHealthDetail.textContent !== text;
     if (!textChanged && statusBtn.dataset.kind === kind) return;
 
     statusMotion?.cancel();
@@ -72,14 +79,13 @@
     if (statusIcon.getAttribute('href') !== href) statusIcon.setAttribute('href', href);
     if (textChanged) {
       statusBtn.title = 'Status: ' + text;
-      statusHealth.textContent = text;
       statusHealthDetail.textContent = text;
       statusAnnouncement.textContent = text;
     }
-    statusHealth.hidden = false;
+    statusHealth.textContent = text;
     if (brief) statusFeedbackTimer = setTimeout(() => {
       const from = reducedMotion.matches ? 0 : statusBtn.offsetWidth;
-      statusHealth.hidden = true;
+      statusHealth.textContent = 'Status';
       statusCollapse = collapsePill(statusBtn, from);
     }, FEEDBACK_MS);
     statusMotion = kind === 'wait' || kind === 'warn' ? statusTint.animate(
@@ -150,7 +156,7 @@
   }
 
   function scanning() {
-    return scanState === 'starting' || scanState === 'scanning';
+    return scan.state === 'starting' || scan.state === 'scanning';
   }
 
   function renderCatalogUpgrade(upgrade) {
@@ -170,17 +176,21 @@
   }
 
   function syncScanButton(requestedStart = false) {
-    const stopping = !stopped && (scanState === 'stopping' || scanRequest === 'stop');
+    const stopping = !stopped && (scan.state === 'stopping' || scanRequest === 'stop');
     const busy = !stopped && (scanning() || stopping);
-    const starting = !stopped && (scanState === 'starting' || (!busy && scanRequest === 'start'));
+    const starting = !stopped && (scan.state === 'starting' || (!busy && scanRequest === 'start'));
     const choiceRequired = !!catalogUpgrade && !busy;
     const choiceDisabled = stopped || busy || !!scanRequest;
     for (const button of catalogChoiceButtons) {
       if (choiceDisabled) button.setAttribute('aria-disabled', 'true');
       else button.removeAttribute('aria-disabled');
     }
-    const label = stopping ? 'Stopping…' : scanFeedback ||
+    const phase = scanning() && busy && !stopping ? SCAN_PHASES[scan.phase] : '';
+    const label = stopping ? 'Stopping…' : scanFeedback || phase ||
       (starting ? 'Starting…' : busy ? 'Scanning…' : 'Rescan');
+    const progress = phase && !scanFeedback && scan.total > 0 ? scan.done + '/' + scan.total : '';
+    if (scanProgress.textContent !== progress) scanProgress.textContent = progress;
+    scanProgress.hidden = !progress;
     const glyph = stopping ? 'stop' : scanFeedback
       ? scanFeedback === SCAN_RESULTS.done ? 'check' : scanFeedback === SCAN_RESULTS.cancelled ? 'stop' : 'warning'
       : starting || busy ? 'scan-dot' : 'rescan';
@@ -193,8 +203,7 @@
       const href = '/icons.svg#' + glyph;
       if (scanIcon.getAttribute('href') !== href) scanIcon.setAttribute('href', href);
       scanMotion?.cancel();
-      const began = (label === 'Starting…' || label === 'Scanning…') &&
-        (requestedStart || previousLabel === 'Rescan');
+      const began = (starting || busy) && !stopping && (requestedStart || previousLabel === 'Rescan');
       const outcome = scanFeedback && label === scanFeedback;
       scanMotion = began || outcome ? scanContent.animate(
         [{ opacity: .65, translate: reducedMotion.matches ? 'none' : '0 2px' }, { opacity: 1, translate: 'none' }],
@@ -204,9 +213,12 @@
     const announcement = label === 'Rescan' ? '' : label;
     if (scanAnnouncement.textContent !== announcement) scanAnnouncement.textContent = announcement;
     scanStop.hidden = !busy || stopping || !!scanRequest;
+    const action = busy ? 'Stop scan' : 'Rescan';
+    if (rescanBtn.getAttribute('aria-label') !== action) rescanBtn.setAttribute('aria-label', action);
     rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label
       : choiceRequired ? 'Choose how to update your index in the library' : 'Check for new or changed files';
     rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
+    rescanBtn.classList.toggle('scan-busy', busy || starting);
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
     if (stopped || stopping || scanRequest || choiceRequired) rescanBtn.setAttribute('aria-disabled', 'true');
     else rescanBtn.removeAttribute('aria-disabled');
@@ -222,18 +234,30 @@
     }, FEEDBACK_MS);
   }
 
+  function renderScanSummary() {
+    const summary = scanRequestError === 'start' ? 'Rescan failed'
+      : scanRequestError === 'stop' ? 'Could not stop scan' : scan.detail || 'Scanner ready';
+    const recovery = scanRequestError === 'stop' ? 'If the scan is still running, try Stop again.'
+      : scanRequestError === 'start' || scan.state === 'error' || scan.state === 'stalled'
+        ? 'Check that the library source is available, then try Rescan again.' : '';
+    if (scanSummary.textContent !== summary) scanSummary.textContent = summary;
+    if (scanRecovery.textContent !== recovery) scanRecovery.textContent = recovery;
+    scanRecovery.hidden = !recovery;
+  }
+
   function renderScan(s = {}) {
-    if (s.state !== scanState) {
-      const initialDone = !scanState && s.state === 'done' && scanRequest !== 'start';
-      scanState = s.state;
-      showScanFeedback(initialDone ? '' : SCAN_RESULTS[scanState] || '');
-      if (catalogUpgrade && scanState === 'error') {
+    const previousState = scan.state;
+    scan = s;
+    if (s.state !== previousState) {
+      const initialDone = !previousState && s.state === 'done' && scanRequest !== 'start';
+      scanRequestError = '';
+      showScanFeedback(initialDone ? '' : SCAN_RESULTS[s.state] || '');
+      if (catalogUpgrade && s.state === 'error') {
         catalogUpgradeError.textContent = s.detail || 'Scan failed. Try again.';
       }
     }
     syncScanButton();
-    const summary = s.detail || 'Scanner ready';
-    if (scanSummary.textContent !== summary) scanSummary.textContent = summary;
+    renderScanSummary();
     renderKV($('kv-scan'), scanRows(s));
   }
 
@@ -375,6 +399,8 @@
   async function applyCatalogUpgrade(choice, button) {
     if (!catalogUpgrade || button.hasAttribute('aria-disabled')) return;
     scanRequest = 'start';
+    scanRequestError = '';
+    renderScanSummary();
     catalogUpgradeError.textContent = '';
     showScanFeedback('');
     syncScanButton(true);
@@ -407,18 +433,25 @@
     if (rescanBtn.hasAttribute('aria-disabled')) return;
     const stop = scanning();
     scanRequest = stop ? 'stop' : 'start';
+    scanRequestError = '';
+    renderScanSummary();
     catalogUpgradeError.textContent = '';
     showScanFeedback('');
     syncScanButton(!stop);
-    const error = stop ? 'Could not stop scan' : 'Rescan failed';
+    let failed;
     try {
       const r = await fetch(stop ? '/api/scan/cancel' : '/api/rescan', {
         method: 'POST', headers: { 'X-Archive': '1' },
       });
-      if (!r.ok && r.status !== 409 && !scanFeedback) showScanFeedback(error);
+      failed = !r.ok && r.status !== 409;
     } catch (_) {
-      if (!scanFeedback) showScanFeedback(error);
+      failed = true;
     } finally {
+      if (failed && !scanFeedback && (stop ? scanning() : !scanning())) {
+        scanRequestError = scanRequest;
+        showScanFeedback(stop ? 'Could not stop scan' : 'Rescan failed');
+        renderScanSummary();
+      }
       scanRequest = '';
       syncScanButton();
     }
