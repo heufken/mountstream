@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,7 +12,7 @@ const path = require('node:path');
 const library = require('../lib/library');
 const scanner = require('../lib/scanner');
 const mount = require('../lib/mount');
-const { contentId } = require('../lib/util');
+const { contentId, run } = require('../lib/util');
 
 const BLOCKED = 'nested\\blocked.mp4';
 const COPIED = 'duplicate fixture';
@@ -441,6 +443,67 @@ test('refresh reports progress and can be stopped before enumeration', { timeout
   assert.equal(scanner.isRunning(), false);
   assert.ok(progress.every(([, phase]) => phase === 'refresh'));
   assert.equal(library.load(cfg).scan.state, 'cancelled');
+});
+
+test('changing sources drains both probe workers without killing a settings check', { timeout: 2000 }, async (t) => {
+  const { cfg, abs } = await fixture(t);
+  fs.writeFileSync(abs('one.mp4'), 'new content one');
+  fs.writeFileSync(abs('two.mp4'), 'new content two');
+  let entered;
+  const probing = new Promise((resolve) => { entered = resolve; });
+  const children = [];
+  let closed = 0;
+  t.mock.method(cp, 'spawn', () => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+    const index = children.push(child);
+    child.kill = t.mock.fn(() => {
+      const close = () => { closed++; child.emit('close', 1); };
+      if (index === 3) setImmediate(close);
+      else queueMicrotask(close);
+    });
+    if (index === 3) entered();
+    return child;
+  });
+  const settings = run('settings-check', []);
+  const scan = scanner.start();
+  await probing;
+  await scanner.stop('sources changed');
+  children[0].emit('close', 0);
+  assert.equal((await settings).code, 0);
+  assert.equal(children[0].kill.mock.callCount(), 0);
+  assert.equal(closed, 2);
+  assert.equal((await scan).state, 'interrupted');
+  assert.equal(scanner.isRunning(), false);
+});
+
+test('changing sources interrupts the retry wait', { timeout: 1000 }, async (t) => {
+  const { cfg, abs } = await fixture(t, 0, { scanRetryDelayMs: 5000 });
+  failWhen(t, fs.promises, 'open', (file) => file === abs('added.mp4'));
+  scanner.init(cfg, {}, {
+    onProgress({ state, phase }) {
+      if (state === 'scanning' && phase === 'retry-hash') setImmediate(() => scanner.stop('sources changed'));
+    },
+  });
+  const result = await scanner.start();
+  assert.equal(result.state, 'interrupted');
+  assert.equal(result.retried, 0);
+});
+
+test('temp cleanup removes only Archive scan files', async (t) => {
+  const { cfg } = await fixture(t);
+  const temp = (dir, name) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, 'temporary');
+    fs.utimesSync(file, 1, 1);
+    return file;
+  };
+  const checkpoint = temp(cfg.dataDir, 'library.' + 'a'.repeat(64) + '.staging.json.123.tmp');
+  const thumb = temp(cfg.thumbsDir, '0123456789abcdef.jpg.123.tmp.jpg');
+  const other = temp(cfg.dataDir, 'library.notes.json.123.tmp');
+  scanner.init(cfg, {});
+  assert.equal(fs.existsSync(checkpoint), false);
+  assert.equal(fs.existsSync(thumb), false);
+  assert.equal(fs.readFileSync(other, 'utf8'), 'temporary');
 });
 
 test('rescan overlaps file stats and finds uploads across folders', async (t) => {
