@@ -6,12 +6,19 @@
   const P = window.ArchivePrefs;
   const $ = (id) => document.getElementById(id);
 
+  function focusLibraryControl(control) {
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'nearest' });
+  }
+
   const grid = $('grid');
   const facetList = $('facetList');
   const facets = $('facets');
   const filtersBtn = $('btnFilters');
   const filterCount = $('filterCount');
   const resultInfo = $('resultInfo');
+  const libraryNotice = $('libraryNotice');
+  const retryLibrary = $('btnRetryLibrary');
   const curationNotice = $('curationNotice');
   const retryCuration = $('btnRetryCuration');
   const libState = $('libState');
@@ -117,6 +124,7 @@
   let libraryLoading = false;
   let libraryRevision = -1;
   let wantedLibraryRevision = 0;
+  let catalogFailure = '';
 
   let emptyState = 'Connecting to the library…';
   let previewsInfo = null;
@@ -1499,6 +1507,7 @@
         resultInfo.removeAttribute('title');
       } else updateInfo(performance.now() - started);
     }
+    renderCatalogNotice();
     if (options.write !== false) writeHash(options.push ? 'push' : 'replace');
   }
 
@@ -1514,31 +1523,44 @@
     restoreView(undefined, { write: false });
   }
 
+  function renderCatalogNotice() {
+    const initialFailure = Boolean(catalogFailure && libraryRevision < 0);
+    const notice = !catalogFailure ? '' : catalogFailure === 'auth' ? 'Open Archive with Archive.exe to sign in again.'
+      : initialFailure ? 'Could not load the library.' : 'Could not refresh the library. Showing last loaded results.';
+    const focused = document.activeElement === retryLibrary;
+    if (libraryNotice.textContent !== notice) libraryNotice.textContent = notice;
+    retryLibrary.hidden = !catalogFailure || catalogFailure === 'auth';
+    grid.toggleAttribute('data-load-failed', initialFailure);
+    if (initialFailure) {
+      if (resultInfo.textContent !== 'Library unavailable') resultInfo.textContent = 'Library unavailable';
+      resultInfo.removeAttribute('title');
+    }
+    if (focused && retryLibrary.hidden) focusLibraryControl($('libraryTitle'));
+  }
+
   async function loadLibrary() {
-    let res;
     let data;
     try {
-      res = await fetch('/api/library', { cache: 'no-store' });
-      if (res.ok) data = await res.json();
+      const res = await fetch('/api/library', { cache: 'no-store' });
+      if (!res.ok) {
+        catalogFailure = res.status === 401 ? 'auth' : 'load';
+      } else {
+        const next = await res.json();
+        if (!Number.isInteger(next?.revision) || !Array.isArray(next.videos)) throw new Error('Invalid library response');
+        data = next;
+      }
     } catch (_) {
-      resultInfo.textContent = 'Could not load the library.';
+      catalogFailure = 'load';
+    }
+    if (!data) {
+      renderCatalogNotice();
+      if (libraryRevision < 0) renderFacets();
       return;
     }
-    if (res.status === 401) {
-      grid.textContent = '';
-      const p = document.createElement('p');
-      p.className = 'empty';
-      p.textContent = 'Open Archive with Archive.exe (it signs this window in automatically).';
-      grid.append(p);
-      return;
-    }
-    if (!res.ok) {
-      resultInfo.textContent = 'Library request failed (' + res.status + ').';
-      return;
-    }
+    catalogFailure = '';
 
     libraryRevision = data.revision;
-    videos = (Array.isArray(data.videos) ? data.videos : []).map(prepare);
+    videos = data.videos.map(prepare);
     updateDupCount();
     updateFavoriteCount();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
@@ -1549,6 +1571,7 @@
   async function refreshLibrary() {
     if (!libraryReady || libraryLoading || libraryRevision >= wantedLibraryRevision) return;
     libraryLoading = true;
+    retryLibrary.setAttribute('aria-disabled', 'true');
     try {
       let requested;
       do {
@@ -1557,8 +1580,15 @@
       } while (wantedLibraryRevision > requested && wantedLibraryRevision > libraryRevision);
     } finally {
       libraryLoading = false;
+      retryLibrary.removeAttribute('aria-disabled');
     }
   }
+
+  retryLibrary.addEventListener('click', () => {
+    if (libraryLoading) return;
+    libraryNotice.textContent = 'Retrying the library…';
+    refreshLibrary();
+  });
 
   retryCuration.addEventListener('click', async () => {
     if (retryCuration.hasAttribute('aria-disabled')) return;
