@@ -665,7 +665,7 @@
     if (!disable && !repoint && action !== 'remove') return commit();
 
     const impact = sourceStatuses.get(source.id)?.impact;
-    if (!impact) return result(settings, 'Waiting for index details. Try again in a moment.', 'warn');
+    if (!impact) return result(settings, 'Still counting videos. Try again in a moment.', 'warn');
     if (disable && !impact.heavy) return commit();
     const { videos, files, durationMs, heavy, token } = impact;
     const actionLabel = disable ? 'Disable source' : repoint ? 'Change location' : 'Remove source';
@@ -674,12 +674,11 @@
     const duration = seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
     const details = `${count(videos, 'video')} · ${count(files, 'file')}` + (seconds ? ` · Longest scan: ${duration}` : '');
     const indexed = sourceStatuses.get(source.id).scannedAt && videos > 0;
-    const effect = disable ? 'Archive hides these videos but keeps the saved index. Checking this source again when you enable it may take a while.'
-      : !indexed ? 'Archive removes this source from the library.'
-      : 'Archive removes this source from the library and clears its index unless you keep it.' +
-        (heavy ? ' Rebuilding the index can take a long time.' : '');
+    const effect = disable ? 'Archive will hide these videos but keep the list. Scanning again when you enable this source may take a while.'
+      : (repoint ? 'Archive will switch to the new location.' : 'Archive will stop showing videos from this source.') +
+        (heavy && indexed ? ' Scanning from scratch can take a long time.' : '');
     const text = `${target}\n${details}\n\n` + (repoint ? `New location: ${sourceTarget(sources[index])}\n\n` : '') +
-      `${effect} Your files and favorites are not deleted.`;
+      `${effect} Your video files and favorites won’t change.`;
     confirmChange(actionLabel + '?', text, actionLabel, (keep) => {
       patch.confirmSource = token;
       if (keep) patch.retainSourceId = source.id;
@@ -863,15 +862,15 @@
       const row = template.cloneNode(true);
       row.querySelector('[data-review-source]').textContent = sourceLabel;
       row.querySelector('[data-review-counts]').textContent =
-        `${missing.toLocaleString()} of ${count(previous, 'indexed file')} missing or changed. ${count(found, 'file')} found.`;
+        `${missing.toLocaleString()} of ${count(previous, 'file')} from the last scan missing or changed. Found ${count(found, 'file')} this time.`;
       for (const button of row.querySelectorAll('button')) {
         button.setAttribute('aria-label', `${button.textContent}: ${sourceLabel}`);
         button.addEventListener('click', () => {
           const action = button.dataset.reviewAction;
           if (action === 'keep') return decideReview(source, action);
           const text = `Archive will scan ${sourceLabel} again. It will remove ${count(missing, 'entry', 'entries')} ` +
-            'from the index only if the same files are still missing or changed. No files will be deleted.';
-          confirmChange('Remove missing entries?', text, 'Recheck and remove', () => decideReview(source, action));
+            'from the video list only if the same files are still missing or changed. No files will be deleted.';
+          confirmChange('Update the video list?', text, 'Recheck and remove', () => decideReview(source, action));
         });
       }
       return row;

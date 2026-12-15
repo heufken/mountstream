@@ -52,7 +52,7 @@
   const FEEDBACK_MS = 3500;
   const SCAN_RESULTS = {
     done: 'Scan complete', cancelled: 'Scan stopped', interrupted: 'Scan interrupted',
-    stalled: 'Scan stalled', error: 'Scan failed', review: 'Index kept',
+    stalled: 'Scan stalled', error: 'Scan failed', review: 'Previous list kept',
   };
   const SCAN_PHASES = {
     refresh: 'Refreshing…', enumerate: 'Finding files…', identify: 'Reading files',
@@ -221,7 +221,7 @@
     const action = busy ? 'Stop scan' : 'Rescan';
     if (rescanBtn.getAttribute('aria-label') !== action) rescanBtn.setAttribute('aria-label', action);
     rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label
-      : choiceRequired ? 'Choose how to update your index in the library' : scanUnavailable || 'Check for new or changed files';
+      : choiceRequired ? 'Choose whether to reuse your previous scan in Library' : scanUnavailable || 'Check for new or changed files';
     rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
     rescanBtn.classList.toggle('scan-busy', busy || starting);
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
@@ -243,7 +243,7 @@
     const summary = scanRequestError === 'start' ? 'Rescan failed'
       : scanRequestError === 'stop' ? 'Could not stop scan' : scan.detail || 'Scanner ready';
     const recovery = scanRequestError === 'stop' ? 'If the scan is still running, try Stop again.'
-      : scan.state === 'review' ? 'Review missing or changed files in Library. Archive kept the previous index.'
+      : scan.state === 'review' ? 'Review missing or changed files in Library. Archive kept your previous video list.'
       : scanRequestError === 'start' || scan.state === 'error' || scan.state === 'stalled'
         ? 'Check that the library source is available, then try Rescan again.' : '';
     if (scanSummary.textContent !== summary) scanSummary.textContent = summary;
@@ -379,7 +379,7 @@
       if (!addedFiles && (!firstScan || result.filesFound)) return;
       message = (addedFiles ? count : 'No videos found') + (name ? ' in ' + name : '') + '.';
     } else if (state === 'review') {
-      message = 'Archive kept the previous index. Review missing or changed files in Library.';
+      message = 'Archive kept your previous video list. Review missing or changed files in Library.';
     } else if (state === 'cancelled') {
       message = 'Scan stopped. Choose Rescan to continue.';
     } else {
@@ -447,9 +447,9 @@
       });
       if (res.ok) return;
       const data = await res.json().catch(() => null);
-      catalogUpgradeError.textContent = data?.error || `Could not update the index (${res.status}).`;
+      catalogUpgradeError.textContent = data?.error || `Could not update the video list (${res.status}).`;
     } catch (_) {
-      catalogUpgradeError.textContent = 'Could not reach Archive to update the index. Try again.';
+      catalogUpgradeError.textContent = 'Could not reach Archive to update the video list. Try again.';
       return;
     } finally {
       scanRequest = '';

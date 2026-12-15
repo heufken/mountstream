@@ -392,7 +392,7 @@ async function handleSettings(req, res, p) {
       }
       if (body.prefs?.player === 'vlc' && !nextVlcAvailable) throw httpError(400, 'Set an available VLC executable first.');
       if (changed && sources?.upgradeSource) {
-        throw httpError(409, 'Finish upgrading the previous catalog in Library before changing sources.');
+        throw httpError(409, 'Choose whether to reuse your previous scan in Library before changing sources.');
       }
       const resume = changed && sources?.running;
       if (changed) {
@@ -458,7 +458,7 @@ async function handleCatalog(req, res, route) {
   }
   if (route === '/api/catalog/review') {
     const { sourceId, token, action } = body;
-    if (action !== 'keep' && action !== 'apply') throw httpError(400, 'Choose whether to keep or update the index.');
+    if (action !== 'keep' && action !== 'apply') throw httpError(400, 'Choose whether to keep or update the video list.');
     if (action === 'apply') previews.cancel();
     const pending = sources.decideReview(sourceId, token, action);
     if (pending) {
@@ -482,7 +482,7 @@ async function handleCatalog(req, res, route) {
     return sendJson(res, 200, { restored });
   }
   if (state.scan.state === 'review' && !sources.sourceStatus().some((source) => source.review)) {
-    state.scan = { state: 'idle', phase: 'idle', detail: 'Previous index kept' };
+    state.scan = { state: 'idle', phase: 'idle', detail: 'Previous video list kept' };
     updateSourceStatus();
   }
   return sendJson(res, 200, { ok: true });

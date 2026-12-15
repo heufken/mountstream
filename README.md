@@ -35,8 +35,8 @@ that needs remuxing. managed remotes also need winfsp and a configured
 
 1. run [`build-launcher.bat`](build-launcher.bat) to build `Archive.exe`.
    the launcher uses the c# compiler from .net framework 4.x.
-2. open `Archive.exe`. choose a local folder, an existing mount as a local
-   folder, or a remote for the app to mount.
+2. open `Archive.exe`. choose **local folder** for files or a mount you manage.
+   choose **rclone remote** to let the app mount an existing remote.
 3. use **browse…** or enter a folder path. for a managed remote, select the
    remote and a free drive letter. **connect & scan** checks the source and
    saves `config.json` locally. use **rescan** after adding or changing files.
@@ -64,7 +64,7 @@ enter or space to play it.
 
 managed mounts stream without a video disk cache by default. if seeking or
 replay is slow, edit that remote in **settings → library** and turn on
-**disk cache**. saving reconnects just that drive. finish any downloads first.
+**use disk cache**. saving reconnects just that drive. finish any downloads first.
 the cache uses `rcloneCacheDir` and targets `5G` unless you set
 `rcloneCacheMaxSize`. open files can push it above that target. the app does
 not delete old cache files or change the cache on an existing mount.
@@ -93,8 +93,8 @@ use the backup marked **before restore**. backups and retained lists contain
 private filenames. keep `data\backups\` private.
 
 if a scan drops many files, the app keeps the last completed list and asks for
-review. keep it while checking the source, or recheck to confirm what changed.
-neither action deletes files from the source.
+review. choose **keep previous list** while checking the source, or **recheck
+and remove** to confirm what changed. neither action deletes video files.
 
 </details>
 
@@ -107,9 +107,10 @@ and the rclone disk cache. scheduled cleanup waits for scans and removes only
 recognized temporary files and stale thumbnails, never videos or saved lists.
 thumbnails need 30 days of observed absence before they can be removed.
 
-discarding a saved list for a removed source makes a backup first. adding that
-source again then needs a fresh scan. rebuild `Archive.exe` to pick up launcher
-log rotation.
+when removing a source or changing its location, choose **keep the video list**
+to reuse it if you add that exact location again. discarding a saved list
+backs it up first. adding that source again then needs a fresh scan. rebuild
+`Archive.exe` to pick up launcher log rotation.
 
 </details>
 

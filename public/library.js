@@ -1900,7 +1900,7 @@
       : scan === 'scanning' || scan === 'starting' ? 'Scanning for videos…'
       : scan === 'error' || scan === 'stalled' ? 'Could not finish the scan. Open Status for details.'
         : scan === 'done' ? 'No supported videos found in the scanned folders.'
-          : 'No videos indexed yet. Use Rescan to check your sources.';
+          : 'No videos in the library yet. Use Rescan to check your sources.';
     if (sourcesChanged) {
       libraryRevision = -1;
       videos = [];

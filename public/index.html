@@ -81,15 +81,15 @@
 
   <template id="sourceFields">
     <fieldset class="source-options">
-      <legend>Source type</legend>
+      <legend>Where are your videos?</legend>
       <div class="source-choices">
         <label class="source-choice">
           <input type="radio" name="sourceMode" value="local" checked>
-          <span><strong>Local folder</strong><small>On this PC, a drive or a network share</small></span>
+          <span><strong>Local folder</strong><small>A folder you can open in File Explorer, including network drives.</small></span>
         </label>
         <label class="source-choice">
           <input type="radio" name="sourceMode" value="rclone">
-          <span><strong>Managed rclone</strong><small>Use a remote you’ve set up in rclone</small></span>
+          <span><strong>rclone remote</strong><small>Let Archive connect a remote you’ve set up in rclone.</small></span>
         </label>
       </div>
     </fieldset>
@@ -108,18 +108,18 @@
         <label class="settings-field">
           <span>rclone remote</span>
           <input class="tag-input" name="remote" type="text" spellcheck="false" placeholder="media:videos" disabled>
-          <small data-source-hint>Choose a remote or type <code>remote:</code> or <code>remote:folder</code>. Archive uses your existing rclone credentials.</small>
+          <small data-source-hint>Choose a remote like <code>media:</code> or enter a folder like <code>media:videos</code>.</small>
         </label>
         <label class="settings-field">
           <span>Drive letter</span>
           <input class="tag-input" name="driveLetter" type="text" spellcheck="false" placeholder="X:" maxlength="2" disabled>
-          <small data-source-hint>Use a free letter.</small>
+          <small data-source-hint>Pick a letter this PC isn’t using.</small>
         </label>
       </div>
       <p class="settings-health" data-remote-status role="status" hidden></p>
       <label class="settings-toggle">
         <input name="diskCache" type="checkbox" disabled>
-        <span><strong>Use disk cache</strong><small>Store temporary remote video data on this PC for playback.</small></span>
+        <span><strong>Use disk cache</strong><small>Save parts of videos on this PC to speed up replay and skipping ahead.</small></span>
       </label>
     </div>
     <datalist data-rclone-remotes></datalist>
@@ -138,8 +138,8 @@
     </div>
     <section id="catalogUpgrade" class="catalog-upgrade" aria-labelledby="catalogUpgradeTitle"
       aria-describedby="catalogUpgradeHelp" hidden>
-      <h2 id="catalogUpgradeTitle">Choose how to update your index</h2>
-      <p>Archive built the previous index before it tracked which source it came from.</p>
+      <h2 id="catalogUpgradeTitle">Can Archive reuse your previous scan?</h2>
+      <p>Archive doesn’t know which folder or remote the old video list came from.</p>
       <p id="catalogUpgradeTarget"></p>
       <p id="catalogUpgradeHelp">Choose <strong>Reuse previous scan</strong> only if this is the exact same
         <span id="catalogUpgradeSourceType"></span> as before. Otherwise, choose <strong>Rebuild</strong>.</p>
@@ -151,7 +151,7 @@
     <p id="catalogUpgradeError" class="catalog-upgrade-error" role="alert"></p>
     <section id="catalogReview" class="catalog-upgrade" aria-labelledby="catalogReviewTitle" hidden>
       <h2 id="catalogReviewTitle" tabindex="-1">Review missing or changed files</h2>
-      <p>Archive kept the previous index. Renamed files also count as missing. Check that the drive or remote is available before removing entries.</p>
+      <p>Archive kept your previous video list. Renamed files can look missing. Check that the drive or remote is connected before updating the list.</p>
       <fieldset id="catalogReviewList" class="settings-controls" aria-labelledby="catalogReviewTitle"></fieldset>
       <p id="catalogReviewBusy" class="muted" role="status" hidden>Wait for the scan to finish before deciding.</p>
     </section>
@@ -162,7 +162,7 @@
           <p data-review-counts></p>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn" data-review-action="keep">Keep previous index</button>
+          <button type="button" class="btn" data-review-action="keep">Keep previous list</button>
           <button type="button" class="btn btn-danger" data-review-action="apply" aria-haspopup="dialog">Recheck and remove…</button>
         </div>
       </div>
@@ -348,7 +348,7 @@
     <p id="settingsConfirmText"></p>
     <label id="settingsKeepIndexOption" class="settings-toggle" hidden>
       <input type="checkbox" id="settingsKeepIndex">
-      <span><strong>Keep this index for a faster return</strong><small>Archive can reuse the index if you add the same location again. Leave unchecked to clear it.</small></span>
+      <span><strong>Keep the video list</strong><small>Save time if you add this location again. Leave unchecked to discard the list and scan from scratch next time.</small></span>
     </label>
     <form method="dialog" class="modal-actions settings-actions">
       <button class="btn" value="cancel" autofocus>Cancel</button>
@@ -410,7 +410,7 @@
               <p id="settingsSourcesEmpty" class="muted" hidden>No sources yet. Add a folder to start finding videos.</p>
               <p id="settingsSourcesDisabled" class="settings-notice" hidden>All sources are disabled. Enable one to see its videos.</p>
               <ul id="settingsSourceList" class="settings-source-list" role="list" aria-label="Library sources"></ul>
-              <p id="settingsSourceHint" class="muted">Disable a source to hide its videos without losing the saved list. The main source is the first choice for videos with multiple copies.</p>
+              <p id="settingsSourceHint" class="muted">If a video has several copies, Archive prefers the one on your main source. Disable a source to hide its videos but keep its list.</p>
             </fieldset>
             <template id="settingsSourceRow">
               <li>
@@ -431,7 +431,7 @@
             <fieldset id="settingsSourceEditor" class="settings-controls settings-source-editor" hidden disabled>
               <h3 id="settingsSourceEditorTitle" tabindex="-1"></h3>
               <div data-source-fields></div>
-              <p id="settingsTargetWarning" class="settings-notice" hidden>Changing the location replaces this source’s videos in the library. Your files stay where they are.</p>
+              <p id="settingsTargetWarning" class="settings-notice" hidden>Archive will show videos from the new location instead of the old one. It won’t move or delete any files.</p>
               <button class="btn" type="button" data-check-source>Check source</button>
             </fieldset>
           </section>
