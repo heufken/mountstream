@@ -55,8 +55,7 @@ function fatal(msg, code) {
   try { log.error(msg); } catch (_) { /* ignore */ }
   try {
     const dir = path.join(__dirname, 'data', 'logs');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 'startup-error.log'), new Date().toISOString() + ' ' + msg + '\n');
+    log.appendStartup(dir, msg);
   } catch (_) { /* ignore */ }
   try { console.error(msg); } catch (_) { /* ignore */ }
   log.flush().then(() => process.exit(code));
