@@ -1040,14 +1040,14 @@
       row.className = 'copy-row';
       const pathEl = document.createElement('div');
       pathEl.className = 'copy-path';
-      pathEl.textContent = (index + 1) + '. ' + String(entry.rel || '');
+      pathEl.textContent = (index + 1) + '. ' + (entry.sourceLabel ? entry.sourceLabel + ' · ' : '') + entry.rel;
       const meta = document.createElement('div');
       meta.className = 'copy-meta';
       meta.textContent = fmtSize(video.size) + ' · File ' + fmtDate(entry.mtimeMs);
       const actions = document.createElement('div');
       actions.className = 'copy-actions';
 
-      const copyQuery = '?copy=' + encodeURIComponent(entry.rel);
+      const copyQuery = '?copy=' + encodeURIComponent(entry.copy);
       const play = copyButton('Play in Archive', 'Play this copy in Archive');
       play.addEventListener('click', () => {
         if (!visible.some((v) => v.id === video.id)) {
@@ -1056,7 +1056,7 @@
         }
         if (typeof copiesDialog.close === 'function') copiesDialog.close();
         else copiesDialog.removeAttribute('open');
-        if (window.ArchivePlayer) window.ArchivePlayer.open(video.id, visible, { copy: entry.rel });
+        if (window.ArchivePlayer) window.ArchivePlayer.open(video.id, visible, { copy: entry.copy });
       });
       const reveal = copyButton('Reveal', 'Show this copy in Explorer');
       reveal.addEventListener('click', () => copyAction('/api/reveal/' + video.id + copyQuery));

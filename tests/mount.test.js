@@ -10,7 +10,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 
-const MOUNT = require.resolve('../lib/mount');
+const { create } = require('../lib/mount');
 const IDENTITY = {
   pid: 1234,
   filetime: '134000000000000001',
@@ -33,7 +33,7 @@ function fixture(t, { drive = true, spawn, probe, rcPort, source = {} } = {}) {
     sourceMode: 'rclone',
     ...source,
   };
-  const pidFile = path.join(dir, 'rclone.pid');
+  const pidFile = cfg.mountPidFile || path.join(dir, 'rclone.pid');
   if (drive) fs.mkdirSync(cfg.sourceRoot);
   const launches = [];
   const probes = [];
@@ -41,7 +41,7 @@ function fixture(t, { drive = true, spawn, probe, rcPort, source = {} } = {}) {
   cp.spawn = (...args) => {
     launches.push(args);
     if (!spawn) throw new Error('Unexpected rclone launch');
-    return spawn(cfg);
+    return spawn(cfg, ...args);
   };
   cp.spawnSync = (...args) => {
     probes.push(args);
@@ -51,16 +51,10 @@ function fixture(t, { drive = true, spawn, probe, rcPort, source = {} } = {}) {
   t.after(() => {
     cp.spawn = realSpawn;
     cp.spawnSync = realSpawnSync;
-    delete require.cache[MOUNT];
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const mount = require(MOUNT);
   const state = {};
-  mount.init(cfg, state);
-  return {
-    dir, pidFile, state, start: mount.start, launches, probes, refresh: mount.refresh,
-    stop: mount.stop, killSync: mount.killSync,
-  };
+  return { dir, cfg, pidFile, state, launches, probes, ...create(cfg, state) };
 }
 
 function writeIdentity(pidFile, record = IDENTITY) {
@@ -153,6 +147,22 @@ test('a time-limited probe failure preserves the record and refuses the occupied
   assert.equal(options.env.ARCHIVE_MOUNT_FILETIME, IDENTITY.filetime);
   assert.equal(options.env.ARCHIVE_MOUNT_EXE, IDENTITY.executable);
   assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
+});
+
+test('single-remote startup adopts the previous PID record before introducing per-source mounts', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-pid-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'rclone.test.pid');
+  const f = fixture(t, {
+    source: { sourcesExplicit: false, dataDir: dir, mountPidFile: target },
+    probe: () => ({ error: new Error('temporarily unavailable') }),
+  });
+  const legacy = path.join(dir, 'rclone.pid');
+  writeIdentity(legacy);
+  await f.start();
+  assert.equal(f.probes.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), IDENTITY);
+  assert.equal(fs.existsSync(legacy), false);
 });
 
 test('a local folder bypasses rclone even with a stale mount record', async (t) => {
@@ -322,15 +332,90 @@ for (const [name, live, killed, survives] of [
   });
 }
 
-test('cancelling a managed refresh closes its request without a cached fallback warning', { timeout: 2000 }, async (t) => {
-  const server = http.createServer((req, res) => {
-    res.write('{"result":');
-  });
+async function listen(t, handler) {
+  const server = http.createServer(handler);
   t.after(() => {
     server.closeAllConnections();
     return new Promise((resolve) => server.close(resolve));
   });
   await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+  return server;
+}
+
+test('two managed mounts keep their PID records, RC requests and previews separate', { timeout: 2000 }, async (t) => {
+  const children = [IDENTITY.pid, IDENTITY.pid + 1].map((pid) =>
+    Object.assign(new EventEmitter(), { pid, exitCode: null, stderr: new PassThrough() }));
+  const requests = [[], []];
+  const servers = await Promise.all(children.map((c, i) => listen(t, (req, res) => {
+    if (req.method === 'HEAD') return res.writeHead(401).end();
+    requests[i].push([req.url, req.headers.authorization]);
+    req.resume();
+    if (req.url === '/serve/start') {
+      return res.end(JSON.stringify({ id: 'preview', addr: '127.0.0.1:' + req.socket.localPort }));
+    }
+    if (req.url === '/core/quit') {
+      c.exitCode = 0;
+      c.emit('exit', 0, null);
+      return res.end('{}');
+    }
+    res.writeHead(404).end();
+  })));
+  const [firstPort, secondPort] = servers.map((server) => server.address().port);
+  const f = fixture(t, {
+    drive: false,
+    rcPort: firstPort,
+    spawn: (cfg, _command, args) => {
+      const first = args[2] === cfg.driveLetter;
+      fs.mkdirSync(first ? cfg.sourceRoot : secondCfg.sourceRoot);
+      return children[first ? 0 : 1];
+    },
+    probe: (command, _, { env }) => {
+      if (command === 'taskkill' || command === 'tasklist') return { status: 0, stdout: '' };
+      return { status: 0, stdout: JSON.stringify({ ...IDENTITY, pid: Number(env.ARCHIVE_MOUNT_PID) }) };
+    },
+  });
+  const secondCfg = {
+    ...f.cfg,
+    sourceRoot: path.join(f.dir, 'second-source'),
+    mountPidFile: path.join(f.dir, 'second.pid'),
+    driveLetter: 'Y:',
+    remote: 'other:',
+    rcPort: secondPort,
+  };
+  const secondState = {};
+  const second = create(secondCfg, secondState);
+  await Promise.all([f.start(), second.start()]);
+  assert.deepEqual([f.state.state, secondState.state], ['mounted', 'mounted']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pidFile, 'utf8')), IDENTITY);
+  assert.deepEqual(JSON.parse(fs.readFileSync(secondCfg.mountPidFile, 'utf8')), { ...IDENTITY, pid: children[1].pid });
+  const [firstPreview, secondPreview] = await Promise.all([
+    f.previewSource('X:\\first file.mp4'), second.previewSource('Y:\\second file.mp4'),
+  ]);
+  assert.equal(firstPreview.url, 'http://127.0.0.1:' + firstPort + '/first%20file.mp4');
+  assert.equal(secondPreview.url, 'http://127.0.0.1:' + secondPort + '/second%20file.mp4');
+  assert.equal(await second.previewSource('X:\\first file.mp4'), null);
+  await f.stop();
+  assert.deepEqual([f.state.state, secondState.state], ['unmounted', 'mounted']);
+  assert.equal(fs.existsSync(f.pidFile), false);
+  assert.equal(fs.existsSync(secondCfg.mountPidFile), true);
+  assert.deepEqual(await second.previewSource('Y:\\second file.mp4'), secondPreview);
+  const credentials = (drive) => {
+    const { env } = f.launches.find(([, args]) => args[2] === drive)[2];
+    return 'Basic ' + Buffer.from(env.RCLONE_RC_USER + ':' + env.RCLONE_RC_PASS).toString('base64');
+  };
+  assert.deepEqual(requests, [
+    [['/serve/start', credentials('X:')], ['/core/quit', credentials('X:')]],
+    [['/serve/start', credentials('Y:')]],
+  ]);
+  second.killSync();
+  assert.equal(fs.existsSync(secondCfg.mountPidFile), false);
+  assert.deepEqual(f.probes.filter(([command]) => command === 'taskkill').map(([, args]) => args[1]), [String(children[1].pid)]);
+});
+
+test('cancelling a managed refresh closes its request without a cached fallback warning', { timeout: 2000 }, async (t) => {
+  const server = await listen(t, (_req, res) => {
+    res.write('{"result":');
+  });
   const f = fixture(t, {
     drive: false,
     rcPort: server.address().port,

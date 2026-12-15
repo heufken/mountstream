@@ -6,51 +6,34 @@ const fs = require('fs');
 const path = require('path');
 
 const { loadConfig, prepareSettings, saveSettings, machineSettings } = require('./lib/config');
-const { checkSettings } = require('./lib/doctor');
+const { checkSettings, listDrives } = require('./lib/doctor');
 const log = require('./lib/log');
 const auth = require('./lib/auth');
-const mount = require('./lib/mount');
-const scanner = require('./lib/scanner');
+const { createSources } = require('./lib/sources');
+const { listBackups } = require('./lib/catalog-backups');
+const { compact: compactLibrary } = require('./lib/library');
 const facets = require('./lib/facets');
 const store = require('./lib/state');
 const media = require('./lib/media');
 const previews = require('./lib/previews');
-const { delay, probeHello, killChildren, statWithTimeout, run, POWERSHELL } = require('./lib/util');
+const { delay, probeHello, killChildren, statWithTimeout, withTimeout } = require('./lib/util');
 
 const VERSION = '0.10.1';
 const args = process.argv.slice(2);
-const FOLDER_PICKER = Buffer.from(`
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Windows.Forms
-$dialog = [System.Windows.Forms.FolderBrowserDialog]::new()
-$dialog.Description = 'Choose a folder for Archive'
-$dialog.ShowNewFolderButton = $false
-$owner = [System.Windows.Forms.Form]::new()
-$owner.TopMost = $true
-try {
-  if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-    [Console]::WriteLine($dialog.SelectedPath)
-  }
-} finally {
-  $dialog.Dispose()
-  $owner.Dispose()
-}
-`, 'utf16le').toString('base64');
 
 let cfg = null;
 let savedCfg = null;
-let sourceInitialized = false;
+let sources = null;
 let previewDefault = false;
 let vlcAvailable = false;
 let settingsBusy = false;
-let pickingFolder = false;
+let sourceRevision = 0;
+let applyingSources = false;
 const EMPTY_VIDEOS = { videos: {} };
-const SOURCE_KEYS = ['sourceMode', 'sourceRoot', 'remote', 'driveLetter'];
 let httpServer = null;
 let shuttingDown = false;
 let libraryRevision = 0;
-let mediaReads = 0;
+const mediaReads = new Map();
 
 const startedAt = Date.now();
 let lastSeen = Date.now();   // grace-period baseline: last moment a window was known to exist
@@ -97,11 +80,9 @@ function windowOpen() {
   return sseClients.size > 0 || (lastPingAt > 0 && Date.now() - lastPingAt < 25000);
 }
 
-function configured() { return !!cfg.sourceMode && !cfg.configError; }
+function configured() { return !cfg.configError && cfg.sources.length > 0; }
 
-function sourceReady() {
-  return sourceInitialized && ['local', 'mounted', 'external'].includes(state.mount.state);
-}
+function getLibrary() { return sources?.getLibrary() || EMPTY_VIDEOS; }
 
 function preferences() {
   const prefs = store.get().prefs;
@@ -123,6 +104,7 @@ function syncPreferences() {
 }
 
 function statusSnapshot() {
+  const upgrade = sources?.upgradeSource;
   const now = Date.now();
   return {
     app: 'archive',
@@ -137,10 +119,11 @@ function statusSnapshot() {
     busy: Array.from(busy.values()),
     mount: state.mount,
     scan: state.scan,
-    catalogUpgrade: sourceInitialized && scanner.catalogUpgradePending()
-      ? { kind: cfg.sourceMode, source: cfg.sourceMode === 'rclone' ? cfg.remote : cfg.sourceRoot }
-      : null,
-    libraryRevision,
+    sources: sources?.sourceStatus() || [],
+    catalogAvailable: !!sources?.hasCachedCatalog || state.mount.state === 'disabled',
+    catalogUpgrade: upgrade
+      ? { kind: upgrade.sourceMode, source: upgrade.remote || upgrade.sourceRoot } : null,
+    libraryRevision, sourceRevision,
     previews: previews.status(),
     state: store.status(),
     privacy: cfg ? cfg.privacy : null,
@@ -292,7 +275,7 @@ function settingsSnapshot() {
   return {
     configured: configured(), configError: cfg.configError || '', active, saved,
     prefs: preferences(), vlcAvailable,
-    restartRequired: [...SOURCE_KEYS, 'diskCache'].some((key) => active[key] !== saved[key]),
+    sourceRevision,
     nextLaunchRequired: active.browserMode !== saved.browserMode || active.browserPath !== saved.browserPath,
   };
 }
@@ -300,7 +283,7 @@ function settingsSnapshot() {
 function diagnosticSnapshot() {
   return {
     app: 'Archive', version: VERSION, platform: process.platform, node: process.versions.node,
-    source: cfg.sourceMode || 'unconfigured',
+    source: cfg.sources.length > 1 ? 'multiple' : cfg.sourceMode || 'unconfigured',
     mount: state.mount.state, scan: state.scan.state,
     scanErrors: state.scan.errors || 0,
     previews: previews.status().enabled,
@@ -313,10 +296,8 @@ async function toolFileAvailable(file) {
   return !!file && !!(await statWithTimeout(file).catch(() => null))?.isFile();
 }
 
-function sourceCheckOptions(next, mode) {
-  const activeDrive = state.mount.managed && state.mount.state === 'mounted' &&
-    next.driveLetter === cfg.driveLetter ? cfg.driveLetter : '';
-  return { mode, activeDrive };
+function sourceCheckOptions(mode) {
+  return { mode, ownsDrive: sources?.ownsDrive };
 }
 
 function settingsCandidate(patch) {
@@ -325,40 +306,44 @@ function settingsCandidate(patch) {
   catch (e) { throw httpError(400, e.message); }
 }
 
-async function browseFolder(res) {
-  if (process.platform !== 'win32') throw httpError(501, 'Folder browsing needs Windows. Enter the path instead.');
-  if (shuttingDown) throw httpError(503, 'Archive is shutting down.');
-  if (pickingFolder) throw httpError(409, 'A folder picker is already open.');
-  const request = new AbortController();
-  const onClose = () => request.abort();
-  res.once('close', onClose);
-  pickingFolder = true;
-  try {
-    const picked = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', FOLDER_PICKER],
-      { signal: request.signal, timeoutMs: 300000, maxBuffer: 65536 });
-    if (request.signal.aborted) return;
-    if (picked.code !== 0) throw httpError(503, picked.timedOut
-      ? 'The folder picker timed out. Open it again or enter the path.'
-      : 'Could not open the Windows folder picker. Enter the path instead.');
-    const folder = picked.stdout.replace(/\r?\n$/, '');
-    if (folder && (!path.isAbsolute(folder) || /[\r\n\0]/.test(folder))) {
-      throw httpError(500, 'The folder picker did not return a folder path. Enter the path instead.');
-    }
-    return sendJson(res, 200, { folder: folder || null });
-  } finally {
-    pickingFolder = false;
-    res.removeListener('close', onClose);
+async function browseFolder(req, res) {
+  const input = await readJsonBody(req);
+  if (typeof input?.folder !== 'string' || /[\x00-\x1f\x7f]/.test(input.folder)) {
+    throw httpError(400, 'Enter a folder path or choose a drive.');
   }
+  if (!input.folder) {
+    const drives = await listDrives();
+    if (!drives) throw httpError(503, 'Cannot list drives. Enter the folder path instead.');
+    return sendJson(res, 200, { folder: '', parent: '', folders: drives.map((drive) => ({ name: drive, path: drive })) });
+  }
+
+  const target = settingsCandidate({ sources: [{ sourceMode: 'local', sourceRoot: input.folder }] });
+  const folder = target.sourceRoot;
+  let entries;
+  try {
+    entries = await withTimeout(fs.promises.readdir(folder, { withFileTypes: true }), 5000, 'Folder listing');
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') throw httpError(404, 'Folder not found. Check the path or choose another folder.');
+    if (e.code === 'EACCES' || e.code === 'EPERM') throw httpError(403, 'Access denied. Choose a folder you can open.');
+    throw httpError(503, 'Cannot open this folder. Check the drive or network and try again.');
+  }
+  if (res.destroyed) return;
+  const parent = path.dirname(folder);
+  const folders = entries.filter((item) => item.isDirectory()).map(({ name }) => ({ name, path: path.join(folder, name) }));
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  folders.sort((a, b) => collator.compare(a.name, b.name));
+  return sendJson(res, 200, { folder, parent: parent === folder ? '' : parent, folders });
 }
 
 async function handleSettings(req, res, p) {
-  if (p === '/api/settings/browse-folder' && req.method === 'POST') return browseFolder(res);
+  if (p === '/api/settings/browse-folder' && req.method === 'POST') return browseFolder(req, res);
   if (p === '/api/settings/check' && req.method === 'POST') {
     const body = await readJsonBody(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Invalid settings check.');
     const { mode, ...patch } = body;
-    const next = mode === 'remotes' ? savedCfg : settingsCandidate(patch);
-    return sendJson(res, 200, await checkSettings(next, sourceCheckOptions(next, mode === 'all' || mode === 'remotes' ? mode : 'source')));
+    const next = mode === 'remotes' ? savedCfg : mode === 'all' ? settingsCandidate(patch)
+      : settingsCandidate({ sources: [patch] });
+    return sendJson(res, 200, await checkSettings(next, sourceCheckOptions(mode === 'all' || mode === 'remotes' ? mode : 'source')));
   }
   if (p !== '/api/settings') return sendText(res, 405, 'Method not allowed');
   if (req.method === 'GET' || req.method === 'HEAD') return sendJson(res, 200, settingsSnapshot());
@@ -373,9 +358,22 @@ async function handleSettings(req, res, p) {
     }
     if (Object.hasOwn(body, 'machine')) {
       const next = settingsCandidate(body.machine);
-      if (configured() && !next.sourceMode) throw httpError(400, 'Choose a library source.');
-      if (next.sourceMode && SOURCE_KEYS.some((key) => next[key] !== savedCfg[key])) {
-        const result = await checkSettings(next, sourceCheckOptions(next, 'source'));
+      if (body.sourceRevision !== undefined && body.sourceRevision !== sourceRevision) {
+        throw httpError(409, 'Sources changed in another window. Reopen Settings before editing them.');
+      }
+      const changed = JSON.stringify(savedCfg.sources) !== JSON.stringify(next.sources);
+      if (changed) {
+        try { sources?.checkChanges(next, body.confirmSource, body.retainSourceId); }
+        catch (e) { throw httpError(e.statusCode, e.message); }
+      }
+      for (const source of next.sources) {
+        if (!source.enabled || savedCfg.sources.some((old) =>
+          old.enabled && old.id === source.id && old.driveLetter === source.driveLetter)) continue;
+        if (source.sourceMode === 'local' && sources?.ownsDrive(source.sourceRoot.slice(0, 2))) {
+          throw httpError(400, 'Archive manages that drive. Choose a folder on a different drive.');
+        }
+        const target = { ...next, ...source };
+        const result = await checkSettings(target, sourceCheckOptions('source'));
         if (result.checks.some((check) => check.level === 'fail')) {
           return sendJson(res, 400, { error: 'Could not connect to the source.', ...result });
         }
@@ -389,23 +387,42 @@ async function handleSettings(req, res, p) {
         throw httpError(400, 'The VLC executable was not found.');
       }
       if (body.prefs?.player === 'vlc' && !nextVlcAvailable) throw httpError(400, 'Set an available VLC executable first.');
+      if (changed && sources?.upgradeSource) {
+        throw httpError(409, 'Finish upgrading the previous catalog in Library before changing sources.');
+      }
+      const resume = changed && sources?.running;
+      if (changed) {
+        applyingSources = true;
+        await Promise.all([previews.cancel(), sources?.stopScan('sources changed')]);
+      }
       if (shuttingDown) throw httpError(503, 'Archive is shutting down.');
-      try { saveSettings(next); }
-      catch (e) {
-        if (e.statusCode === 409) throw httpError(409, 'config.json changed outside Archive. Restart before saving settings.');
+      try {
+        saveSettings(next, changed ? () => {
+          if (sources) {
+            // A scan may have completed while the new target was being checked.
+            sources.checkChanges(next, body.confirmSource, body.retainSourceId);
+            sources.replace(next, body.retainSourceId);
+          } else sources = createSources(next, sourceHooks);
+        } : undefined);
+      } catch (e) {
+        if (resume) startSources();
+        if (e.statusCode) throw httpError(e.statusCode, e.message);
         log.error('Cannot save machine settings', e);
-        throw httpError(500, 'Could not save settings. Check the install folder and retry.');
+        throw httpError(500, 'Could not save settings. Check config.json and data\\library.json in the Archive folder.');
       }
       savedCfg = next;
       machineSaved = true;
-      if (!configured() && next.sourceMode) {
-        const { browserMode, browserPath } = cfg;
-        Object.assign(cfg, next, { browserMode, browserPath });
-        startConfiguredSource();
-      } else {
-        cfg.vlcPath = next.vlcPath;
-      }
       vlcAvailable = nextVlcAvailable;
+      const { browserMode, browserPath, hoverScrub } = cfg;
+      Object.assign(cfg, next, { browserMode, browserPath, hoverScrub });
+      if (changed) {
+        sourceRevision++;
+        libraryRevision++;
+        state.scan = { state: 'idle', phase: 'idle', done: 0, total: 0 };
+        updateSourceStatus();
+        await sources.releaseRetired();
+        if (!shuttingDown) startSources();
+      }
     }
     if (Object.hasOwn(body, 'prefs')) {
       if (body.prefs?.player === 'vlc' && !vlcAvailable) throw httpError(400, 'Set an available VLC executable first.');
@@ -418,8 +435,53 @@ async function handleSettings(req, res, p) {
     syncPreferences();
     return sendJson(res, e.status || 500, { ...settingsSnapshot(), error: 'Machine settings saved. ' + e.message });
   } finally {
+    applyingSources = false;
     settingsBusy = false;
   }
+}
+
+async function handleCatalog(req, res, route) {
+  if (route === '/api/catalog/backups') {
+    if (req.method !== 'GET') return sendText(res, 405, 'Method not allowed');
+    return sendJson(res, 200, { backups: listBackups(cfg), libraryRevision, sourceRevision });
+  }
+  if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed');
+  const body = await readJsonBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Invalid catalog request.');
+  if (!sources) throw httpError(409, 'No active catalog. Check Status before restoring a backup.');
+  if (settingsBusy || sources.running || sources.upgradeSource) {
+    throw httpError(409, 'Wait for the current scan or settings change to finish before trying again.');
+  }
+  if (route === '/api/catalog/review') {
+    const { sourceId, token, action } = body;
+    if (action !== 'keep' && action !== 'apply') throw httpError(400, 'Choose whether to keep or update the index.');
+    if (action === 'apply') previews.cancel();
+    const pending = sources.decideReview(sourceId, token, action);
+    if (pending) {
+      pending.catch((e) => log.error('Source recheck failed', e));
+      return sendJson(res, 202, { ok: true });
+    }
+  } else {
+    if (body.libraryRevision !== libraryRevision || body.sourceRevision !== sourceRevision) {
+      throw httpError(409, 'Your library changed. Refresh the backup list before restoring.');
+    }
+    let restored;
+    try { restored = sources.restore(body.name); }
+    catch (e) {
+      if (e.statusCode) throw e;
+      if (e.code) throw httpError(500, 'Could not restore this catalog. Check disk space and permissions.');
+      throw httpError(400, e.message);
+    }
+    previews.cancel();
+    state.scan = { state: 'idle', phase: 'idle', detail: 'Catalog restored. Rescan to check for changes.' };
+    updateSourceStatus();
+    return sendJson(res, 200, { restored });
+  }
+  if (state.scan.state === 'review' && !sources.sourceStatus().some((source) => source.review)) {
+    state.scan = { state: 'idle', phase: 'idle', detail: 'Previous index kept' };
+    updateSourceStatus();
+  }
+  return sendJson(res, 200, { ok: true });
 }
 
 // ---------- static files ----------
@@ -483,8 +545,8 @@ function servePreview(req, res, id) {
 
 function streamMedia(req, res, url, id, serve) {
   if (req.method === 'GET') {
-    mediaReads++;
-    res.once('close', () => { mediaReads--; });
+    mediaReads.set(res, null);
+    res.once('close', () => mediaReads.delete(res));
     previews.cancel();
   }
   return serve(req, res, url, id);
@@ -573,10 +635,20 @@ async function handleRequest(req, res) {
     if (req.headers['x-archive'] !== '1' || !auth.originOk(req, cfg.port)) {
       return sendJson(res, 403, { error: 'forbidden' });
     }
-    if (!p.startsWith('/api/state') && p !== '/api/settings' && p !== '/api/settings/check') req.resume();
+    if (!p.startsWith('/api/state') && !p.startsWith('/api/settings') && !p.startsWith('/api/catalog/')) req.resume();
   }
 
   if (p === '/api/status') return sendJson(res, 200, statusSnapshot());
+
+  if (p === '/api/catalog/backups' || p === '/api/catalog/restore' || p === '/api/catalog/review') {
+    try { return await handleCatalog(req, res, p); }
+    catch (e) {
+      const code = e.status || e.statusCode || 500;
+      if (code >= 500) log.error('Catalog request failed', e);
+      if (!res.destroyed) return sendJson(res, code, { error: code === 500 ? 'Catalog operation failed. Check Status.' : e.message });
+      return;
+    }
+  }
 
   if (p === '/api/settings' || p === '/api/settings/check' || p === '/api/settings/browse-folder') {
     try { return await handleSettings(req, res, p); }
@@ -598,41 +670,45 @@ async function handleRequest(req, res) {
 
   if (p === '/api/library') {
     if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
-    const lib = sourceInitialized ? scanner.compact() : { videos: [], scannedAt: 0 };
+    const lib = sources ? compactLibrary(getLibrary()) : { videos: [], scannedAt: 0 };
     lib.revision = libraryRevision;
+    lib.locations = cfg.sources.filter((s) => s.enabled).map((s) => ({ id: s.id, label: s.remote || s.sourceRoot }));
+    const labels = new Map(lib.locations.map((s) => [s.id, s.label]));
     lib.videos = facets.decorate(cfg, lib.videos);
+    for (const video of lib.videos) {
+      video.paths = video.paths.map((entry) => ({
+        ...entry, copy: entry.sourceId + ':' + entry.rel, sourceLabel: labels.get(entry.sourceId),
+      }));
+    }
     return sendJson(res, 200, lib);
   }
 
   if (p === '/api/rescan') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
-    if (!sourceInitialized) return sendJson(res, 409, { error: 'No available library source' });
-    if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
-    if (!sourceReady() || cfg.sourceMode === 'local') await mount.start();
-    if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
-    if (!sourceReady()) return sendJson(res, 503, { error: 'Library source is unavailable' });
-    if (scanner.isRunning()) return sendJson(res, 409, { error: 'scan already running' });
+    if (applyingSources) return sendJson(res, 409, { error: 'Library sources are changing' });
+    if (!sources?.hasEnabledSources) return sendJson(res, 409, { error: 'No enabled library sources' });
+    if (sources.running) return sendJson(res, 409, { error: 'scan already running' });
     const legacyDecision = url.searchParams.get('legacy');
     if (legacyDecision !== null && legacyDecision !== 'reuse' && legacyDecision !== 'rebuild') {
       return sendJson(res, 400, { error: 'Choose Reuse previous scan or Rebuild.' });
     }
-    if (scanner.catalogUpgradePending() !== (legacyDecision !== null)) {
+    if (!!sources.upgradeSource !== (legacyDecision !== null)) {
       return sendJson(res, 409, { error: legacyDecision === null
         ? 'Choose how to upgrade the previous catalog first.' : 'The previous catalog no longer needs an upgrade choice.' });
     }
     previews.cancel();
     sendJson(res, 202, { ok: true, started: true });
-    scanner.start({ refresh: true, legacyDecision: legacyDecision ?? undefined })
-      .catch((e) => log.error('Rescan failed', e));
+    sources.startScan({ refresh: true, legacyDecision: legacyDecision ?? undefined })
+      ?.catch((e) => log.error('Rescan failed', e));
     return undefined;
   }
 
   if (p === '/api/scan/cancel') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
-    if (!scanner.isRunning()) return sendJson(res, 409, { error: 'no scan running' });
+    if (!sources?.running) return sendJson(res, 409, { error: 'no scan running' });
     sendJson(res, 202, { ok: true, state: 'stopping' });
-    scanner.stop('cancelled').catch((e) => log.error('Scan cancel failed', e));
+    sources.stopScan('cancelled').catch((e) => log.error('Scan cancel failed', e));
     return undefined;
   }
 
@@ -736,51 +812,42 @@ async function shutdown(reason) {
   process.exit(0);
 }
 
-// Mount, then scan only if no completed catalog exists. Failures use UI status states,
-// so a rejected start never leaves the chip on "Starting..." forever.
-async function boot() {
-  try {
-    await mount.start();
-  } catch (e) {
-    if (state.mount.state !== 'error') {
-      state.mount.state = 'error';
-      state.mount.detail = 'Mount start failed: ' + (e.message || e);
-    }
-    log.error('Mount start failed', e);
-    broadcast('status', statusSnapshot());
-    return;
-  }
-  if (shuttingDown || !sourceReady() || scanner.catalogUpgradePending()) return;
-  try {
-    if (!scanner.getLibrary().scannedAt) await scanner.start();
-  } catch (e) {
-    if (state.scan.state !== 'error') {
-      state.scan.state = 'error';
-      state.scan.detail = 'Scan start failed: ' + (e.message || e);
-    }
-    log.error('Scan start failed', e);
-    broadcast('status', statusSnapshot());
-    return;
-  }
+function updateSourceStatus() {
+  state.mount = sources.mountStatus();
+  broadcast('status', statusSnapshot());
+}
+
+const sourceHooks = {
+  beginBusy, onStatus: updateSourceStatus,
+  isStreaming(id) {
+    for (const sourceId of mediaReads.values()) if (sourceId === id) return true;
+    return false;
+  },
+  onScan(scan) {
+    if (applyingSources && ['stopping', 'interrupted', 'cancelled'].includes(scan.state)) return;
+    state.scan = scan;
+    broadcast('scan', scan);
+    updateSourceStatus();
+  },
+  onPublish() { libraryRevision++; },
+};
+
+function startSources() {
+  sources.start()?.catch((e) => {
+    state.scan = { state: 'error', phase: 'error', detail: e.message };
+    log.error('Startup scan failed', e);
+    updateSourceStatus();
+  });
 }
 
 function startConfiguredSource() {
   try {
-    mount.init(cfg, state.mount, () => broadcast('status', statusSnapshot()));
-    scanner.init(cfg, state.scan, {
-      beginBusy,
-      onStatus: () => {
-        if (['done', 'error', 'cancelled', 'stalled', 'interrupted'].includes(state.scan.state)) libraryRevision++;
-        broadcast('status', statusSnapshot());
-      },
-      onProgress: (progress) => broadcast('scan', progress),
-    });
-    sourceInitialized = true;
+    sources = createSources(cfg, sourceHooks);
     libraryRevision++;
-    boot();
+    updateSourceStatus();
+    startSources();
   } catch (e) {
-    state.mount.state = 'error';
-    state.mount.detail = 'Cannot start library: ' + e.message;
+    state.mount = { state: 'error', detail: 'Cannot start library: ' + e.message };
     log.error('Cannot start library', e);
     broadcast('status', statusSnapshot());
   }
@@ -813,21 +880,24 @@ function main() {
   store.init(cfg);
   onShutdown(() => store.flush());
 
-  media.init(cfg, () => sourceReady() ? scanner.getLibrary() : EMPTY_VIDEOS, { beginBusy });
+  media.init(cfg, getLibrary, {
+    beginBusy, rootFor: (id) => sources?.rootFor(id),
+    onStream: (res, id) => mediaReads.set(res, id),
+  });
   onShutdown(() => media.stop());
 
   previewDefault = !!cfg.hoverScrub;
   cfg.hoverScrub = preferences().hoverScrub;
   state.mount.state = configured() ? 'idle' : 'unconfigured';
   if (!configured()) state.mount.detail = cfg.configError || 'Choose a library source to get started.';
-  onShutdown(() => mount.stop('server shutdown'));
+  onShutdown(() => sources?.stopMounts('server shutdown'));
   onShutdown(() => previews.cancel());
-  onShutdown(() => scanner.stop('server shutdown'));
+  onShutdown(() => sources?.stopScan('server shutdown'));
 
   process.on('uncaughtException', (e) => {
     log.error('Uncaught exception', e);
-    try { scanner.checkpointNow('interrupted'); } catch (err) { log.error('Scan checkpoint failed', err); }
-    try { mount.killSync(); } catch (err) { log.error('Synchronous mount kill failed', err); }
+    try { sources?.checkpointNow('interrupted'); } catch (err) { log.error('Scan checkpoint failed', err); }
+    try { sources?.killSync(); } catch (err) { log.error('Synchronous mount kill failed', err); }
     try { cleanupSync(); } catch (_) { /* ignore */ }
     log.flush().then(() => process.exit(1));
   });
@@ -860,8 +930,9 @@ function main() {
     catch (e) { return fatal('Cannot write data\\launch.key: ' + e.message, 3); }
     try { fs.writeFileSync(path.join(cfg.dataDir, 'server.pid'), String(process.pid)); }
     catch (e) { log.warn('Cannot write data\\server.pid: ' + e.message); }
-    previews.init(cfg, () => sourceReady() ? scanner.getLibrary() : EMPTY_VIDEOS, {
-      shouldWait: () => scanner.isRunning() || mediaReads > 0,
+    previews.init(cfg, getLibrary, {
+      shouldWait: () => applyingSources || sources?.running || mediaReads.size > 0,
+      previewSource: (file, id) => sources?.previewSource(file, id),
     });
     if (!fs.existsSync(path.join(cfg.publicDir, 'index.html'))) log.warn('public/index.html is missing');
     log.info('Archive ' + VERSION + ' listening on 127.0.0.1:' + cfg.port +
@@ -874,7 +945,7 @@ function main() {
       vlcAvailable = available;
       broadcast('status', statusSnapshot());
     });
-    if (configured()) startConfiguredSource();
+    if (configured() || (cfg.sourcesExplicit && !cfg.configError)) startConfiguredSource();
   });
 
   return undefined;

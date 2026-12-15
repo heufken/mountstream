@@ -9,8 +9,8 @@ const files = new Set([
   '.gitignore', 'Archive.cs', 'archive.ico', 'build-launcher.bat', 'LICENSE', 'README.md',
   'config.example.json', 'facets.example.json', 'server.js',
   ...['setup.png', 'settings.png'].map((name) => path.join('screenshots', name)),
-  ...['auth', 'config', 'doctor', 'facets', 'library', 'log', 'media', 'mount',
-    'previews', 'scanner', 'state', 'util'].map((name) => path.join('lib', name + '.js')),
+  ...['auth', 'catalog', 'catalog-backups', 'config', 'doctor', 'facets', 'library', 'log', 'media', 'mount',
+    'previews', 'scanner', 'sources', 'state', 'util'].map((name) => path.join('lib', name + '.js')),
   ...['app.js', 'icons.svg', 'index.html', 'library.js', 'player.js', 'prefs.js', 'search.js', 'settings.js', 'style.css',
     'inter-latin.woff2', 'space-grotesk-latin.woff2', 'font-license.txt'].map((name) => path.join('public', name)),
 ]);

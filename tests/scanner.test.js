@@ -11,7 +11,6 @@ const path = require('node:path');
 
 const library = require('../lib/library');
 const scanner = require('../lib/scanner');
-const mount = require('../lib/mount');
 const { contentId, run } = require('../lib/util');
 
 const BLOCKED = 'nested\\blocked.mp4';
@@ -195,14 +194,14 @@ test('legacy reuse keeps a keyed stage and only adopts paths after a complete li
   fs.writeFileSync(path.join(cfg.thumbsDir, targetId + '.jpg'), 'fixture');
   const media = t.mock.method(cp, 'spawn', () => { throw new Error('Invalid data found'); });
   let refreshFails = true;
-  const refresh = t.mock.method(mount, 'refresh', async () => {
+  const refresh = t.mock.fn(async () => {
     if (refreshFails) throw new Error('fixture refresh unavailable');
   });
   let listingFails = true;
   failWhen(t, fs.promises, 'readdir', (file) => listingFails && file === abs('nested'));
 
   const state = {};
-  scanner.init(next, state);
+  scanner.init(next, state, { refresh });
   assert.equal(scanner.catalogUpgradePending(), true);
   assert.equal(scanner.compact().count, 0);
   await assert.rejects(scanner.start(), { code: 'CATALOG_UPGRADE_PENDING' });
@@ -214,7 +213,7 @@ test('legacy reuse keeps a keyed stage and only adopts paths after a complete li
   assert.deepEqual(fs.readFileSync(completed), original);
   assert.equal(scanner.catalogUpgradePending(), true);
 
-  scanner.init(next, {});
+  scanner.init(next, {}, { refresh });
   assert.equal(scanner.catalogUpgradePending(), true);
   refreshFails = false;
   const partial = await scanner.start({ legacyDecision: 'reuse' });
@@ -244,11 +243,12 @@ test('a cancelled reuse choice refreshes again after restart and hashes changed 
   const completed = path.join(cfg.dataDir, 'library.json');
   const original = fs.readFileSync(completed);
   let refreshFails = false;
-  const refresh = t.mock.method(mount, 'refresh', async () => {
+  const refresh = t.mock.fn(async () => {
     if (refreshFails) throw new Error('fixture refresh unavailable');
   });
   let stopping;
   scanner.init(next, {}, {
+    refresh,
     onProgress(scan) {
       if (scan.state === 'scanning' && scan.phase === 'identify') stopping = scanner.stop('cancelled');
     },
@@ -257,7 +257,7 @@ test('a cancelled reuse choice refreshes again after restart and hashes changed 
   assert.equal(await stopping, true);
   assert.deepEqual(fs.readFileSync(completed), original);
 
-  scanner.init(next, {});
+  scanner.init(next, {}, { refresh });
   assert.equal(scanner.catalogUpgradePending(), false);
   await assert.rejects(scanner.start({ legacyDecision: 'rebuild' }), /Invalid catalog upgrade choice/);
   refreshFails = true;
@@ -325,8 +325,8 @@ test('a local rescan skips rclone refresh and junctions outside the library', as
   fs.mkdirSync(outside);
   fs.writeFileSync(path.join(outside, 'escaped.mp4'), 'outside');
   fs.symlinkSync(outside, abs('linked'), 'junction');
-  const refresh = t.mock.method(mount, 'refresh', async () => {});
-  scanner.init(cfg, {});
+  const refresh = t.mock.fn(async () => {});
+  scanner.init(cfg, {}, { refresh });
 
   const result = await scanner.start({ refresh: true });
   assert.equal(result.ok, true);
@@ -426,13 +426,15 @@ function observeSaves(t, observe) {
 test('refresh reports progress and can be stopped before enumeration', { timeout: 1000 }, async (t) => {
   const { cfg, state } = await fixture(t);
   const progress = [];
-  scanner.init(cfg, state, { onProgress: (scan) => progress.push([scan.state, scan.phase, scan.detail]) });
+  scanner.init(cfg, state, {
+    onProgress: (scan) => progress.push([scan.state, scan.phase, scan.detail]),
+    refresh: (signal) => new Promise((resolve, reject) => {
+      entered(signal);
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  });
   let entered;
   const refreshing = new Promise((resolve) => { entered = resolve; });
-  t.mock.method(mount, 'refresh', (signal) => new Promise((resolve, reject) => {
-    entered(signal);
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-  }));
   const scan = scanner.start({ refresh: true });
   const signal = await refreshing;
   assert.deepEqual(progress[0], ['starting', 'refresh', 'Refreshing directory cache...']);

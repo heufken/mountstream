@@ -103,7 +103,7 @@
 
   function extOf(video) {
     const paths = Array.isArray(video.paths) ? video.paths : [];
-    const ext = (copy && paths.find((entry) => entry.rel === copy)?.ext) ||
+    const ext = (copy && paths.find((entry) => entry.copy === copy)?.ext) ||
       video._ext || (paths[0] && paths[0].ext) || '';
     if (ext) return String(ext).toLowerCase();
     const m = /\.([a-z0-9]+)$/i.exec(String(video.name || ''));
@@ -599,9 +599,9 @@
     const label = el('h3', 'player-paths-label', paths.length === 1 ? 'File path' : 'File copies (' + paths.length + ')');
     const list = el('ul', 'player-paths');
     for (const entry of paths) {
-      const path = el('li', '', entry.rel);
+      const path = el('li', '', (entry.sourceLabel ? entry.sourceLabel + ' · ' : '') + entry.rel);
       const modified = fmtDate(entry.mtimeMs);
-      const meta = [copy === entry.rel ? 'Selected copy' : '', modified ? 'Modified ' + modified : ''].filter(Boolean);
+      const meta = [copy === entry.copy ? 'Selected copy' : '', modified ? 'Modified ' + modified : ''].filter(Boolean);
       if (meta.length) path.append(el('span', 'muted', meta.join(' · ')));
       list.append(path);
     }

@@ -268,7 +268,7 @@ test('remote discovery and validation use named remotes and report nonzero listi
   if (process.platform === 'win32') {
     assert.equal(missing.checks.find((check) => check.key === 'driveLetter').level, 'fail');
   }
-  const owned = await checkSettings(select('Library:Sub Folder'), { mode: 'source', activeDrive: 'x:' });
+  const owned = await checkSettings(select('Library:Sub Folder'), { mode: 'source', ownsDrive: (drive) => drive === 'X:' });
   if (process.platform === 'win32') {
     assert.equal(owned.checks.find((check) => check.key === 'driveLetter').level, 'ok');
   }

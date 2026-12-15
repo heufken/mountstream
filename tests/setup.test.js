@@ -10,6 +10,7 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { contentId } = require('../lib/util');
+const { loadConfig } = require('../lib/config');
 
 async function until(check) {
   const deadline = Date.now() + 4000;
@@ -83,6 +84,23 @@ test('local setup checks, indexes and streams without rclone; settings persist s
   assert.equal((await request('/api/settings/browse-folder', 'POST', undefined, { Origin: 'https://example.invalid' })).status, 403);
   assert.equal((await request('/api/settings/browse-folder', 'POST', undefined, { 'X-Archive': '' })).status, 403);
 
+  const browse = (folder) => request('/api/settings/browse-folder', 'POST', { folder });
+  const drives = await (await browse('')).json();
+  assert.ok(drives.folders.some((drive) => drive.path === path.parse(root).root));
+  const nested = ['Album 10', 'Album 2', '春 & summer'];
+  for (const dir of nested) fs.mkdirSync(path.join(source, dir));
+  const directories = await (await browse(source)).json();
+  assert.equal(directories.folder, source);
+  assert.equal(directories.parent, root);
+  assert.deepEqual(directories.folders.map(({ name }) => name).sort(), [...nested].sort());
+  assert.ok(directories.folders.findIndex((d) => d.name === 'Album 2') < directories.folders.findIndex((d) => d.name === 'Album 10'));
+  const leaf = await (await browse(directories.folders[0].path)).json();
+  assert.deepEqual(leaf.folders, []);
+  assert.equal(leaf.parent, source);
+  for (const input of [1, null, '..', '\\\\?\\C:\\', 'C:\\test\0x']) assert.equal((await browse(input)).status, 400);
+  for (const input of ['private clip.mp4', 'deleted']) assert.equal((await browse(path.join(source, input))).status, 404);
+  assert.equal((await browse(root)).status, 200);
+
   const missing = { sourceMode: 'local', sourceRoot: path.join(root, 'missing') };
   const rejected = await request('/api/settings', 'PATCH', { machine: missing });
   assert.equal(rejected.status, 400);
@@ -154,15 +172,332 @@ test('older catalog waits for an explicit upgrade choice before publishing', { s
   assert.deepEqual((await (await request('/api/library')).json()).videos, []);
   assert.equal((await request('/api/rescan', 'POST')).status, 409);
   assert.equal((await request('/api/rescan?legacy=typo', 'POST')).status, 400);
+  assert.equal((await request('/api/settings', 'PATCH', { machine: { sources: [] } })).status, 409);
+  assert.equal((await request('/api/settings', 'PATCH', { machine: { browserMode: 'system' } })).status, 200);
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 
   assert.equal((await request('/api/rescan?legacy=reuse', 'POST')).status, 202);
   await until(async () => (await getStatus()).scan.state === 'done');
   assert.equal((await getStatus()).catalogUpgrade, null);
   const catalog = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.ok(catalog.sourceKey);
+  assert.equal(catalog.version, 2);
+  assert.ok(catalog.sources[catalog.videos[id].paths[0].sourceId].fileIndex[rel]);
   assert.equal(catalog.videos[id].durationSec, 21);
   assert.equal((await request('/api/rescan?legacy=rebuild', 'POST')).status, 409);
+});
+
+test('local sources preserve catalog identity through promotion, disable, outage and removal', { timeout: 15000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-sources-'));
+  const port = await freePort();
+  const { launch, request, stop } = archiveFixture(t, root, port);
+  const a = path.join(root, 'first');
+  const b = path.join(root, 'second');
+  for (const dir of [a, b]) fs.mkdirSync(dir);
+  const fixture = { sourceMode: 'local' };
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
+    port, rcPort: port === 47832 ? 47833 : 47832,
+    sources: [{ ...fixture, sourceRoot: a }, { ...fixture, sourceRoot: b }],
+    rclonePath: 'must-not-use-rclone', ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe',
+    scanRetryDelayMs: 0,
+  }));
+
+  const sameName = 'same.mp4';
+  const stamp = new Date('2024-01-01T00:00:00Z');
+  for (const [dir, contents] of [[a, 'aaaa'], [b, 'bbbb']]) {
+    const file = path.join(dir, sameName);
+    fs.writeFileSync(file, contents);
+    fs.utimesSync(file, stamp, stamp);
+    fs.writeFileSync(path.join(dir, 'shared.mp4'), 'same content');
+  }
+  const aContent = await contentId(path.join(a, sameName), 4);
+  const bContent = await contentId(path.join(b, sameName), 4);
+  const shared = await contentId(path.join(a, 'shared.mp4'), 12);
+  fs.mkdirSync(path.join(root, 'data'));
+  fs.writeFileSync(path.join(root, 'data', 'state.json'), JSON.stringify({ items: { [aContent]: { fav: true } } }));
+  const get = async (route) => (await request(route)).json();
+  const status = () => get('/api/status');
+  const library = () => get('/api/library');
+  const setSources = async (sources) => {
+    const saved = await request('/api/settings', 'PATCH', { machine: { sources } });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const { active, saved: onDisk, sourceRevision } = await saved.json();
+    assert.deepEqual(active.sources, onDisk.sources);
+    assert.deepEqual(active.sources.map((s) => s.sourceRoot), sources.map((s) => s.sourceRoot));
+    assert.equal((await status()).sourceRevision, sourceRevision);
+  };
+  const copyRoute = (id, copy) => '/media/' + id + '?copy=' + encodeURIComponent(copy);
+
+  await launch();
+  await until(async () => (await status()).scan.state === 'done');
+  const { active } = await get('/api/settings');
+  const [first, second] = active.sources;
+  const catalog = () => JSON.parse(fs.readFileSync(path.join(root, 'data', 'library.json'), 'utf8'));
+  const scannedAt = catalog().sources[first.id].scannedAt;
+  let videos = (await library()).videos;
+  assert.deepEqual(videos.find((v) => v.id === aContent).paths.map((p) => p.sourceId), [first.id]);
+  assert.deepEqual(videos.find((v) => v.id === bContent).paths.map((p) => p.sourceId), [second.id]);
+  const copies = videos.find((v) => v.id === shared).paths;
+  assert.deepEqual(copies.map((p) => p.sourceId), [first.id, second.id]);
+  assert.notEqual(copies[0].copy, copies[1].copy);
+  const explicit = await request(copyRoute(shared, copies[1].copy));
+  assert.equal(explicit.status, 200);
+  assert.equal(await explicit.text(), 'same content');
+
+  const revision = (await status()).sourceRevision;
+  const processId = (await status()).pid;
+  await setSources([second, first]);
+  assert.deepEqual((await library()).videos.find((v) => v.id === shared).paths.map((p) => p.sourceId), [second.id, first.id]);
+  assert.deepEqual((await library()).locations, [{ id: second.id, label: b }, { id: first.id, label: a }]);
+  assert.equal((await request('/api/settings', 'PATCH', { machine: { sources: [] }, sourceRevision: revision })).status, 409);
+  assert.equal((await status()).sources.length, 2);
+  await setSources([first, second]);
+  assert.equal((await library()).videos.find((v) => v.id === shared).paths[0].sourceId, first.id);
+  await setSources([second, { ...first, enabled: false }]);
+  assert.deepEqual((await library()).locations, [{ id: second.id, label: b }]);
+  assert.deepEqual((await library()).videos.find((v) => v.id === shared).paths.map((p) => p.sourceId), [second.id]);
+  assert.equal(catalog().sources[first.id].scannedAt, scannedAt);
+  assert.equal((await request(copyRoute(shared, copies[0].copy))).status, 404);
+
+  fs.writeFileSync(path.join(a, 'while disabled.mp4'), 'added offline');
+  await setSources([first, second]);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.addedFiles, 1);
+  assert.ok((await library()).videos.some((v) => v.name === 'while disabled'));
+  assert.deepEqual((await library()).videos.find((v) => v.id === shared).paths.map((p) => p.sourceId), [first.id, second.id]);
+  await setSources([first, second].map((s) => ({ ...s, enabled: false })));
+  assert.equal((await status()).mount.state, 'disabled');
+  assert.deepEqual((await library()).videos, []);
+  assert.equal((await request('/api/rescan', 'POST')).status, 409);
+  assert.equal((await request('/media/' + shared)).status, 404);
+  await setSources([first, second]);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.addedFiles, 0);
+
+  fs.renameSync(b, b + '-offline');
+  fs.unlinkSync(path.join(a, sameName));
+  fs.writeFileSync(path.join(a, 'new.mp4'), 'new content');
+  assert.equal((await request('/api/rescan', 'POST')).status, 202);
+  await until(async () => (await status()).scan.state === 'error');
+  videos = (await library()).videos;
+  assert.ok(videos.some((v) => v.name === 'new'));
+  assert.ok(!videos.some((v) => v.id === aContent));
+  assert.ok(videos.some((v) => v.id === bContent));
+  assert.equal((await request(copyRoute(shared, copies[1].copy))).status, 404);
+  assert.equal((await request('/media/' + shared)).status, 200);
+
+  assert.equal((await status()).mount.offline, 1);
+  await setSources([first, { ...second, enabled: false }]);
+  const offline = await request('/api/settings', 'PATCH', { machine: { sources: [first, second] } });
+  assert.equal(offline.status, 400);
+  assert.deepEqual((await library()).locations, [{ id: first.id, label: a }]);
+  assert.ok(catalog().sources[second.id].scannedAt);
+  await setSources([first]);
+  assert.ok(!(await library()).videos.some((v) => v.id === bContent));
+  assert.equal(catalog().sources[second.id], undefined);
+  await setSources([]);
+  assert.equal((await status()).pid, processId);
+  assert.equal((await status()).configured, false);
+  assert.deepEqual((await library()).videos, []);
+  assert.deepEqual(catalog().sources, {});
+  assert.equal((await get('/api/state')).items[aContent].fav, true);
+
+  fs.renameSync(b + '-offline', b);
+  await setSources([second]);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.addedFiles, 2);
+  await setSources([second, first]);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.addedFiles, 3);
+  const empty = path.join(root, 'empty');
+  fs.mkdirSync(empty);
+  await setSources([second, first, { ...fixture, sourceRoot: empty }]);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.addedFiles, 0);
+  assert.equal((await status()).scan.firstScan, true);
+  assert.equal((await status()).scan.filesFound, 0);
+  assert.equal((await library()).locations.at(-1).label, empty);
+  await setSources([second, first]);
+  assert.equal((await status()).pid, processId);
+  await stop();
+  await launch();
+  await until(async () => (await status()).mount.detail === '2 of 2 sources ready');
+  assert.deepEqual((await library()).videos.find((v) => v.id === shared).paths.map((p) => p.sourceId), [second.id, first.id]);
+  assert.equal((await get('/api/state')).items[aContent].fav, true);
+});
+
+function savedIndex(root, sourceId, files, durationMs = 100, copies = false) {
+  const fileIndex = {};
+  const videos = {};
+  for (let i = 1; i <= files; i++) {
+    const rel = `movie-${i}.mp4`;
+    const id = (copies ? 1 : i).toString(16).padStart(16, '0');
+    fileIndex[rel] = { id, size: 20, mtimeMs: 10 };
+    videos[id] ??= { id, size: 20, name: rel, paths: [] };
+    videos[id].paths.push({ rel, sourceId, mtimeMs: 10, ext: 'mp4' });
+  }
+  const scan = { state: 'done', startedAt: 1, finishedAt: durationMs + 1 };
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'data', 'library.json'), JSON.stringify({
+    version: 2, sources: { [sourceId]: { fileIndex, scannedAt: scan.finishedAt, scan } }, videos,
+  }));
+}
+
+test('expensive sources require current confirmation for disable, repoint and removal, including after restart', { timeout: 12000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-impact-'));
+  const port = await freePort();
+  const { launch, stop, request } = archiveFixture(t, root, port);
+  const source = { sourceMode: 'local', sourceRoot: path.join(root, 'clips') };
+  fs.mkdirSync(source.sourceRoot);
+  const config = path.join(root, 'config.json');
+  const original = JSON.stringify({ port, sources: [source] });
+  fs.writeFileSync(config, original);
+  const id = loadConfig(config).sources[0].id;
+  for (const [files, duration, heavy, copies] of [
+    [499, 299999, false, false], [500, 1, true, false], [1000, 1, true, true], [1, 300000, true, false],
+  ]) {
+    fs.writeFileSync(config, original);
+    savedIndex(root, id, files, duration, copies);
+    await launch();
+    const status = async () => (await (await request('/api/status')).json()).sources[0];
+    const { impact } = await status();
+    assert.equal(impact.files, files);
+    assert.equal(impact.videos, copies ? 1 : files);
+    assert.equal(impact.durationMs, duration);
+    assert.equal(impact.heavy, heavy);
+    const change = (sources, confirmSource) => request('/api/settings', 'PATCH', { machine: { sources }, confirmSource });
+    const disabled = [{ ...source, enabled: false }];
+    if (heavy) {
+      assert.equal((await change(disabled)).status, 409);
+      assert.equal((await change([], 'old-confirmation')).status, 409);
+      assert.equal((await change([{ ...source, sourceRoot: path.join(root, 'other') }])).status, 409);
+      assert.equal(fs.readFileSync(config, 'utf8'), original);
+    }
+    assert.equal((await change(disabled, heavy ? impact.token : undefined)).status, 200);
+    const after = await status();
+    assert.equal(after.state, 'disabled');
+    assert.equal(after.impact.files, files);
+    if (heavy) assert.equal((await change([])).status, 409);
+    assert.equal((await change([], after.impact.token)).status, 200);
+    await stop();
+  }
+});
+
+test('empty listing requires a fresh review; restore, retained re-add and undo never touch media or curation', { timeout: 12000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-review-'));
+  const port = await freePort();
+  const { base, launch, request, stop } = archiveFixture(t, root, port);
+  const source = { sourceMode: 'local', sourceRoot: path.join(root, 'clips') };
+  fs.mkdirSync(source.sourceRoot);
+  const original = path.join(source.sourceRoot, 'example.mp4');
+  fs.writeFileSync(original, 'sample media');
+  const mediaId = await contentId(original, 12);
+  fs.mkdirSync(path.join(root, 'data'));
+  fs.writeFileSync(path.join(root, 'data', 'state.json'), JSON.stringify({ items: { [mediaId]: { fav: true } } }));
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ port, sources: [source],
+    ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe', scanRetryDelayMs: 0 }));
+  const get = async (url) => (await request(url)).json();
+  const status = () => get('/api/status');
+  const videos = async () => (await get('/api/library')).videos;
+  const backups = () => get('/api/catalog/backups');
+  const review = (token, action) => request('/api/catalog/review', 'POST', { token, action, sourceId: id });
+  const restore = (list, name) => request('/api/catalog/restore', 'POST', {
+    name, libraryRevision: list.libraryRevision, sourceRevision: list.sourceRevision,
+  });
+  await launch();
+  await until(async () => (await status()).scan.state === 'done');
+  const [{ id }] = (await status()).sources;
+  const [video] = await videos();
+  assert.equal((await fetch(base + '/api/catalog/backups')).status, 401);
+  assert.equal((await request('/api/catalog/restore', 'POST', {}, { Origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await request('/api/catalog/review')).status, 405);
+  assert.equal((await review('bad', 'delete')).status, 400);
+  const before = await backups();
+  assert.equal((await restore(before, '../config.json')).status, 400);
+  assert.equal((await request('/api/settings', 'PATCH', {
+    machine: { sources: [] }, retainSourceId: 'different-source',
+  })).status, 400);
+
+  const remove = () => request('/api/settings', 'PATCH', { machine: { sources: [] }, retainSourceId: id });
+  assert.equal((await remove()).status, 200);
+  assert.deepEqual(await videos(), []);
+  await stop();
+  await launch();
+  assert.deepEqual(await videos(), []);
+  assert.equal((await request('/api/settings', 'PATCH', { machine: { sources: [source] } })).status, 200);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await status()).scan.hashed, 0);
+  assert.equal((await videos())[0].id, video.id);
+
+  const hold = async () => {
+    assert.equal((await request('/api/rescan', 'POST')).status, 202);
+    await until(async () => (await status()).scan.state === 'review');
+    const { review: pending } = (await status()).sources[0];
+    assert.equal(pending.missing, 1);
+    assert.equal(pending.found, 0);
+    assert.equal((await videos())[0].id, video.id);
+    return pending.token;
+  };
+  fs.renameSync(original, path.join(root, 'outside.mp4'));
+  const first = await hold();
+  await stop();
+  await launch();
+  const resumed = (await status()).sources[0].review;
+  assert.equal(resumed.missing, 1);
+  assert.equal((await review(first, 'apply')).status, 409);
+  assert.equal((await review(resumed.token, 'keep')).status, 200);
+  assert.equal((await status()).sources[0].review, null);
+  const again = await hold();
+  assert.equal((await review(first, 'apply')).status, 409);
+  fs.renameSync(path.join(root, 'outside.mp4'), original);
+  assert.equal((await review(again, 'apply')).status, 202);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.equal((await videos())[0].id, video.id);
+  assert.equal((await status()).scan.hashed, 0);
+  fs.renameSync(original, path.join(root, 'outside.mp4'));
+  const approved = await hold();
+  const old = await backups();
+  assert.equal((await review(approved, 'apply')).status, 202);
+  await until(async () => (await status()).scan.state === 'done');
+  assert.deepEqual(await videos(), []);
+  const list = await backups();
+  const snapshot = list.backups.find((item) => item.reason === 'prune');
+  assert.equal((await restore(old, snapshot.name)).status, 409);
+  const response = await restore(list, snapshot.name);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { restored: 1 });
+  assert.equal((await videos())[0].id, video.id);
+  const after = await backups();
+  assert.equal((await restore(after, after.backups.find((item) => item.reason === 'restore').name)).status, 200);
+  assert.deepEqual(await videos(), []);
+  assert.equal(fs.readFileSync(path.join(root, 'outside.mp4'), 'utf8'), 'sample media');
+  assert.equal((await get('/api/state')).items[mediaId].fav, true);
+});
+
+test('unreadable catalog rejects a live source change without committing or discarding the working library', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-settings-failure-'));
+  const port = await freePort();
+  const { launch, request } = archiveFixture(t, root, port);
+  const sourceRoot = path.join(root, 'original');
+  fs.mkdirSync(sourceRoot);
+  fs.writeFileSync(path.join(sourceRoot, 'kept.mp4'), 'kept');
+  const config = JSON.stringify({ port, sources: [{ sourceMode: 'local', sourceRoot }],
+    ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe', scanRetryDelayMs: 0 });
+  const file = path.join(root, 'config.json');
+  fs.writeFileSync(file, config);
+  await launch();
+  await until(async () => (await (await request('/api/status')).json()).scan.state === 'done');
+  const catalog = path.join(root, 'data', 'library.json');
+  const working = fs.readFileSync(catalog);
+  fs.writeFileSync(catalog, '{');
+  const remove = () => request('/api/settings', 'PATCH', { machine: { sources: [] } });
+  assert.equal((await remove()).status, 500);
+  assert.equal(fs.readFileSync(file, 'utf8'), config);
+  assert.equal(fs.readFileSync(catalog, 'utf8'), '{');
+  const [kept] = (await (await request('/api/library')).json()).videos;
+  assert.equal(await (await request('/media/' + kept.id)).text(), 'kept');
+  fs.writeFileSync(catalog, working);
+  assert.equal((await remove()).status, 200);
+  assert.equal((await (await request('/api/status')).json()).configured, false);
 });
 
 test('unreadable curation is unavailable, not an empty state or backup', { timeout: 9000 }, async (t) => {
