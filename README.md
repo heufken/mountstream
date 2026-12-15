@@ -24,7 +24,7 @@ no npm install. no cloud service to sign up for. the server listens on `127.0.0.
 
 ## run it
 
-current build: `0.10.1`.
+current build: `0.11.0`.
 
 you'll need windows 10 or 11, node.js 18+, and a recent chromium browser.
 install `ffmpeg` and `ffprobe` for thumbnails, video details, and playback
@@ -83,9 +83,12 @@ not delete old cache files or change the cache on an existing mount.
 <details>
 <summary>upgrades and backups</summary>
 
-quit and back up `data\` before replacing program files. keep `config.json`,
-`facets.json`, `data\`, `thumbs\`, `previews\`, and `profile\`. rebuild the launcher
-if `Archive.cs` changed.
+quit and back up `config.json`, `facets.json` (if present), and `data\` before
+upgrading. keep those local files and your `thumbs\`, `previews\`, and `profile\`
+folders. rebuild the launcher for this release.
+
+`0.11.0` reads your existing single-source settings but writes a new catalog
+format. restore the pre-upgrade config and data together if you roll back.
 
 finish any catalog upgrade before changing sources. if asked, choose **reuse
 previous scan** only for the same folder or remote and subfolder. otherwise

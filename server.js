@@ -19,7 +19,7 @@ const media = require('./lib/media');
 const previews = require('./lib/previews');
 const { delay, probeHello, killChildren, statWithTimeout, withTimeout } = require('./lib/util');
 
-const VERSION = '0.10.1';
+const VERSION = '0.11.0';
 const args = process.argv.slice(2);
 
 let cfg = null;
