@@ -63,7 +63,7 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
       { rel: 'second.mp4', ext: 'mp4', mtimeMs: Math.round(fs.statSync(second).mtimeMs) },
     ],
   };
-  const cfg = Object.assign({}, tmp.cfg, { vlcPath: vlc });
+  const cfg = Object.assign({}, tmp.cfg, { vlcPath: vlc, dataDir: path.join(tmp.dir, 'Archive data') });
   media.init(cfg, () => ({ videos: { [ID]: video } }));
 
   const cp = require('node:child_process');
@@ -105,6 +105,9 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
   await media.openVlc(req, res, vlcUrl, ID);
   assert.equal(res.code, 404);
   assert.equal(calls.length, 2);
+  await media.openDataFolder();
+  assert.equal(path.basename(calls[2].cmd), 'explorer.exe');
+  assert.deepEqual(calls[2].args, [cfg.dataDir]);
 
   cp.spawn = () => {
     const child = new EventEmitter();
@@ -116,6 +119,7 @@ test('reveal and VLC resolve the exact catalog copy', async (t) => {
   vlcUrl.searchParams.set('copy', 'first.mp4');
   await media.openVlc(req, res, vlcUrl, ID);
   assert.equal(res.code, 500);
+  await assert.rejects(media.openDataFolder(), /Cannot start/);
 });
 
 test('hover sandwiches the local thumbnail between two keyframes and evicts at the cap', async (t) => {
@@ -181,7 +185,7 @@ test('hover sandwiches the local thumbnail between two keyframes and evicts at t
   assert.equal(await previews.request(noThumb.id), true, 'a missing thumbnail does not prevent generation');
 });
 
-test('startup prunes abandoned preview files and trims only preview sprites', (t) => {
+test('startup trims only preview sprites and leaves recent work files for housekeeping', (t) => {
   const tmp = tempRoot();
   t.after(tmp.cleanup);
   fs.mkdirSync(tmp.cfg.previewsDir);
@@ -195,8 +199,8 @@ test('startup prunes abandoned preview files and trims only preview sprites', (t
   fs.writeFileSync(unrelated, 'keep');
   previews.init(tmp.cfg, () => ({ videos: {} }));
   assert.equal(fs.existsSync(older), false);
-  assert.equal(fs.existsSync(abandoned), false);
-  assert.equal(fs.existsSync(abandonedSample), false);
+  assert.equal(fs.existsSync(abandoned), true);
+  assert.equal(fs.existsSync(abandonedSample), true);
   assert.equal(fs.statSync(newer).size, 40 * MiB);
   assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep');
 });

@@ -10,7 +10,8 @@ const { checkSettings, listDrives } = require('./lib/doctor');
 const log = require('./lib/log');
 const auth = require('./lib/auth');
 const { createSources } = require('./lib/sources');
-const { listBackups } = require('./lib/catalog-backups');
+const { listBackups, backupFailed } = require('./lib/catalog-backups');
+const { createStorage, lowSpace, DAY } = require('./lib/storage');
 const { compact: compactLibrary } = require('./lib/library');
 const facets = require('./lib/facets');
 const store = require('./lib/state');
@@ -33,6 +34,9 @@ const EMPTY_VIDEOS = { videos: {} };
 let httpServer = null;
 let shuttingDown = false;
 let libraryRevision = 0;
+let storage;
+let diskLow = false;
+let scanRevision = 0;
 const mediaReads = new Map();
 
 const startedAt = Date.now();
@@ -62,7 +66,7 @@ function fatal(msg, code) {
 }
 
 function ensureDirs() {
-  for (const d of [cfg.dataDir, cfg.logsDir, cfg.backupsDir, cfg.thumbsDir, cfg.previewsDir]) {
+  for (const d of [cfg.dataDir, cfg.logsDir, cfg.thumbsDir, cfg.previewsDir]) {
     fs.mkdirSync(d, { recursive: true });
   }
 }
@@ -130,6 +134,7 @@ function statusSnapshot() {
     prefs: preferences(),
     vlcAvailable,
     logCounts: log.counts(),
+    storageWarnings: storageWarnings(),
   };
 }
 
@@ -483,6 +488,86 @@ async function handleCatalog(req, res, route) {
   return sendJson(res, 200, { ok: true });
 }
 
+function storageWarnings() {
+  const warnings = [];
+  if (diskLow) warnings.push('Less than 1 GiB free on the Archive drive. Free disk space before scanning.');
+  if (backupFailed()) warnings.push('Library backup failed. Check free space and permissions in data\\backups.');
+  if (store.backupFailed()) warnings.push('Favorites and history backup failed. Check free space and permissions in data\\backups.');
+  return warnings;
+}
+
+function storageBusy() {
+  return shuttingDown || settingsBusy || sources?.running || previews.status().state === 'running';
+}
+
+function startHousekeeping() {
+  storage = createStorage(cfg, {
+    revision: () => `${libraryRevision}:${scanRevision}`,
+    busy: storageBusy,
+    thumbnailGuard: () => sources?.thumbnailGuard(),
+  });
+  diskLow = lowSpace(cfg.dataDir);
+  const monitor = setInterval(() => { diskLow = lowSpace(cfg.dataDir); }, 5 * 60 * 1000);
+  monitor.unref();
+  let timer;
+  async function sweep() {
+    if (shuttingDown) return;
+    let next = DAY;
+    try {
+      if (storageBusy()) {
+        next = 5000;
+        return;
+      }
+      const logs = log.prune(cfg.logsDir);
+      const backups = store.pruneBackups();
+      if (logs.files || backups.files) {
+        log.info(`Retention removed ${logs.files + backups.files} files (${logs.bytes + backups.bytes} bytes).`);
+      }
+      await storage.automatic();
+      diskLow = lowSpace(cfg.dataDir);
+    } catch (e) {
+      if (e.statusCode === 409) next = 5000;
+      else log.warn('Cannot complete storage cleanup: ' + e.message);
+    } finally {
+      if (!shuttingDown) timer = setTimeout(sweep, next).unref();
+    }
+  }
+  onShutdown(() => { clearInterval(monitor); clearTimeout(timer); });
+  sweep();
+}
+
+async function handleStorage(req, res, route) {
+  if (route === '/api/storage') {
+    if (req.method !== 'GET') return sendText(res, 405, 'Method not allowed');
+    const summary = await storage.inspect();
+    diskLow = lowSpace(cfg.dataDir);
+    return sendJson(res, 200, {
+      ...summary, warnings: storageWarnings(), retained: sources?.retained() || [], libraryRevision, sourceRevision,
+    });
+  }
+  if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed');
+  const body = await readJsonBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Invalid storage request.');
+  if (route === '/api/storage/open') {
+    if (process.platform !== 'win32') throw httpError(501, 'Opening Explorer requires Windows.');
+    try { await media.openDataFolder(); }
+    catch (e) { throw httpError(503, 'Could not open the data folder in Explorer.'); }
+  } else if (route === '/api/storage/clean') {
+    if (typeof body.token !== 'string') throw httpError(400, 'Preview unused files before cleaning.');
+    const result = await storage.clean(body.token);
+    diskLow = lowSpace(cfg.dataDir);
+    broadcast('status', statusSnapshot());
+    return sendJson(res, 200, result);
+  } else {
+    if (!sources || sources.upgradeSource || storageBusy() || libraryRevision !== body.libraryRevision ||
+        sourceRevision !== body.sourceRevision) throw httpError(409, 'Library changed or busy. Refresh local storage before discarding a video list.');
+    sources.discard(body.sourceId);
+    libraryRevision++;
+    updateSourceStatus();
+  }
+  return sendJson(res, 200, { ok: true });
+}
+
 // ---------- static files ----------
 
 const MIME = {
@@ -634,10 +719,21 @@ async function handleRequest(req, res) {
     if (req.headers['x-archive'] !== '1' || !auth.originOk(req, cfg.port)) {
       return sendJson(res, 403, { error: 'forbidden' });
     }
-    if (!p.startsWith('/api/state') && !p.startsWith('/api/settings') && !p.startsWith('/api/catalog/')) req.resume();
+    if (!p.startsWith('/api/state') && !p.startsWith('/api/settings') &&
+        !p.startsWith('/api/catalog/') && !p.startsWith('/api/storage/')) req.resume();
   }
 
   if (p === '/api/status') return sendJson(res, 200, statusSnapshot());
+
+  if (p === '/api/storage' || p === '/api/storage/open' || p === '/api/storage/clean' || p === '/api/storage/discard') {
+    try { return await handleStorage(req, res, p); }
+    catch (e) {
+      const code = e.status || e.statusCode || 500;
+      if (code >= 500) log.error('Storage request failed', e);
+      if (!res.destroyed) return sendJson(res, code, { error: code === 500 ? 'Cannot access local storage. Check folder permissions.' : e.message });
+      return;
+    }
+  }
 
   if (p === '/api/catalog/backups' || p === '/api/catalog/restore' || p === '/api/catalog/review') {
     try { return await handleCatalog(req, res, p); }
@@ -823,12 +919,16 @@ const sourceHooks = {
     return false;
   },
   onScan(scan) {
+    if (scan.state === 'starting') scanRevision++;
     if (applyingSources && ['stopping', 'interrupted', 'cancelled'].includes(scan.state)) return;
     state.scan = scan;
     broadcast('scan', scan);
     updateSourceStatus();
   },
-  onPublish() { libraryRevision++; },
+  onPublish(isIndexed) {
+    libraryRevision++;
+    storage?.protect(isIndexed);
+  },
 };
 
 function startSources() {
@@ -945,6 +1045,7 @@ function main() {
       broadcast('status', statusSnapshot());
     });
     if (configured() || (cfg.sourcesExplicit && !cfg.configError)) startConfiguredSource();
+    startHousekeeping();
   });
 
   return undefined;

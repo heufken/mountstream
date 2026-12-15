@@ -473,6 +473,85 @@ test('empty listing requires a fresh review; restore, retained re-add and undo n
   assert.equal((await get('/api/state')).items[mediaId].fav, true);
 });
 
+test('storage cleanup uses the previewed files only and discard cannot target an active or stale source', { timeout: 9000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-storage-api-'));
+  const port = await freePort();
+  const { base, launch, request } = archiveFixture(t, root, port);
+  const source = { sourceMode: 'local', sourceRoot: path.join(root, 'media') };
+  fs.mkdirSync(source.sourceRoot);
+  const config = path.join(root, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ port, sources: [source] }));
+  const id = loadConfig(config).sources[0].id;
+  savedIndex(root, id, 1);
+  const temp = path.join(root, 'data', 'state.json.456.tmp');
+  const stale = () => { fs.writeFileSync(temp, 'abandoned'); fs.utimesSync(temp, 1, 1); };
+  stale();
+  const storage = async () => (await request('/api/storage')).json();
+  const post = (action, body) => request('/api/storage/' + action, 'POST', body);
+  const discard = (report) => post('discard', {
+    sourceId: id, libraryRevision: report.libraryRevision, sourceRevision: report.sourceRevision,
+  });
+  await launch();
+  await until(async () => (await storage()).lastCleanup > 0);
+  assert.equal(fs.existsSync(temp), false);
+  assert.equal((await fetch(base + '/api/storage')).status, 401);
+  for (const name of ['open', 'clean', 'discard']) {
+    const url = '/api/storage/' + name;
+    assert.equal((await request(url)).status, 405);
+    assert.equal((await request(url, 'POST', {}, { Origin: 'https://example.invalid' })).status, 403);
+  }
+  assert.equal((await post('clean', { path: config })).status, 400);
+  const initial = await storage();
+  assert.equal((await discard(initial)).status, 409);
+  assert.equal(initial.bytes.catalog > 0, true);
+  assert.equal(initial.bytes.backups > 0, true);
+  assert.equal(initial.paused, false);
+  stale();
+  const plan = await storage();
+  assert.deepEqual(plan.eligible.temporary, { files: 1, bytes: 9 });
+  assert.equal(fs.existsSync(temp), true);
+  assert.equal((await post('clean', { token: initial.token })).status, 409);
+  const cleaned = await post('clean', { token: plan.token });
+  assert.deepEqual(await cleaned.json(), { files: 1, bytes: 9, failed: 0 });
+  assert.equal(fs.existsSync(temp), false);
+  const removed = await request('/api/settings', 'PATCH', { machine: { sources: [] }, retainSourceId: id });
+  assert.equal(removed.status, 200);
+  const kept = await storage();
+  assert.equal(kept.retained[0].label, source.sourceRoot);
+  assert.equal(kept.retained[0].videos, 1);
+  assert.equal((await discard(initial)).status, 409);
+  assert.equal((await discard(kept)).status, 200);
+  assert.deepEqual((await storage()).retained, []);
+  assert.equal((await discard(kept)).status, 409);
+  assert.equal(fs.existsSync(config), true);
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'data', 'library.json')));
+  assert.deepEqual(catalog.sources, {});
+  assert.deepEqual(catalog.videos, {});
+});
+
+test('an unwritable backup directory warns without preventing startup or pruning saved indexes', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-storage-warning-'));
+  const port = await freePort();
+  const { launch, request } = archiveFixture(t, root, port);
+  const source = { sourceMode: 'local', sourceRoot: path.join(root, 'media') };
+  fs.mkdirSync(source.sourceRoot);
+  const config = path.join(root, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ port, sources: [source] }));
+  savedIndex(root, loadConfig(config).sources[0].id, 1);
+  const data = path.join(root, 'data');
+  const library = fs.readFileSync(path.join(data, 'library.json'));
+  fs.writeFileSync(path.join(data, 'state.json'), '{"items":{}}');
+  fs.writeFileSync(path.join(data, 'backups'), 'not a directory');
+  await launch();
+  const status = await (await request('/api/status')).json();
+  assert.ok(status.storageWarnings.some((line) => /Library backup failed/.test(line)));
+  assert.ok(status.storageWarnings.some((line) => /history backup failed/.test(line)));
+  assert.equal((await request('/api/settings', 'PATCH', { machine: { sources: [] } })).status, 503);
+  assert.deepEqual(fs.readFileSync(path.join(data, 'library.json')), library);
+  assert.equal(JSON.parse(fs.readFileSync(config)).sources.length, 1);
+  assert.equal((await (await request('/api/library')).json()).videos.length, 1);
+});
+
 test('unreadable catalog rejects a live source change without committing or discarding the working library', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-settings-failure-'));
   const port = await freePort();

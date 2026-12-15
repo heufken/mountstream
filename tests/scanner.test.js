@@ -491,23 +491,6 @@ test('changing sources interrupts the retry wait', { timeout: 1000 }, async (t) 
   assert.equal(result.retried, 0);
 });
 
-test('temp cleanup removes only Archive scan files', async (t) => {
-  const { cfg } = await fixture(t);
-  const temp = (dir, name) => {
-    const file = path.join(dir, name);
-    fs.writeFileSync(file, 'temporary');
-    fs.utimesSync(file, 1, 1);
-    return file;
-  };
-  const checkpoint = temp(cfg.dataDir, 'library.' + 'a'.repeat(64) + '.staging.json.123.tmp');
-  const thumb = temp(cfg.thumbsDir, '0123456789abcdef.jpg.123.tmp.jpg');
-  const other = temp(cfg.dataDir, 'library.notes.json.123.tmp');
-  scanner.init(cfg, {});
-  assert.equal(fs.existsSync(checkpoint), false);
-  assert.equal(fs.existsSync(thumb), false);
-  assert.equal(fs.readFileSync(other, 'utf8'), 'temporary');
-});
-
 test('rescan overlaps file stats and finds uploads across folders', async (t) => {
   const { cfg, abs, before } = await fixture(t);
   fs.writeFileSync(abs('nested\\upload.mp4'), COPIED);
