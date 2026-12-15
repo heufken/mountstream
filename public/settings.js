@@ -555,8 +555,8 @@
   }
 
   function browserLabel(machine) {
-    if (machine.browserMode === 'custom') return `Custom app window · ${machine.browserPath}`;
-    return machine.browserMode === 'system' ? 'System browser tab' : 'Detected browser app window';
+    if (machine.browserMode === 'custom') return `App window · ${machine.browserPath}`;
+    return machine.browserMode === 'system' ? 'Tab in my default browser' : 'App window (automatic)';
   }
 
   function accept(next, pending, resetSetup = false) {
@@ -585,7 +585,7 @@
     $('settingsBrowserSummary').hidden = !snapshot.nextLaunchRequired;
     $('settingsActiveBrowser').textContent = browserLabel(snapshot.active);
     $('settingsSavedBrowser').textContent = browserLabel(snapshot.saved);
-    $('vlcAvailability').textContent = snapshot.vlcAvailable ? 'VLC is available.' : 'VLC not found. Enter the full path to vlc.exe to use it.';
+    $('vlcAvailability').textContent = snapshot.vlcAvailable ? 'Archive found VLC.' : 'To use VLC, install it and enter its location here.';
     updateActions();
     if (!snapshot.configured) {
       discoverRemotes(setup);

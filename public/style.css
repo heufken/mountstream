@@ -506,6 +506,8 @@ body:has(dialog[open]) .library-toast, .privacy-on .library-toast { display: non
 #vlcSettings label { margin-block: 8px 4px; }
 #settingsData .modal-actions { margin-block: 12px; }
 .catalog-backups, .local-storage { border-top: 1px solid var(--line); padding-top: 14px; }
+.catalog-backups details p { margin-top: 6px; }
+#customBrowserHint { overflow-wrap: anywhere; }
 :is(.catalog-backups, .local-storage) .status-head { flex-wrap: wrap; margin-bottom: 8px; }
 .local-storage .status-head > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .local-storage h4 { margin: 0; font-size: 14px; }

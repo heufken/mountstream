@@ -443,47 +443,47 @@
                 <option value="built-in">Archive (built-in player)</option>
                 <option value="vlc">VLC media player</option>
               </select>
-              <small id="playerHint">Use Archive for the queue and to resume where you left off.</small>
+              <small id="playerHint">Choose Archive to resume where you left off and play videos in order. VLC opens in a separate window.</small>
             </label>
             <details id="vlcSettings">
               <summary>VLC location</summary>
               <label class="settings-field">
-                <span>Path to <code>vlc.exe</code> <small>(optional)</small></span>
+                <span>Full path to <code>vlc.exe</code></span>
                 <input class="tag-input" name="vlcPath" type="text" spellcheck="false" aria-describedby="vlcAvailability">
                 <small id="vlcAvailability"></small>
               </label>
             </details>
-            <h3>Built-in player</h3>
+            <h3>Archive player only</h3>
             <div class="settings-toggles">
               <label class="settings-toggle"><input name="autoplayNext" type="checkbox"><span><strong>Autoplay next</strong><small>Start the next video when the current one ends.</small></span></label>
-              <label class="settings-toggle"><input name="showUpNext" type="checkbox"><span><strong>Show Up Next</strong><small>Show the next video beside the built-in player.</small></span></label>
+              <label class="settings-toggle"><input name="showUpNext" type="checkbox"><span><strong>Show Up Next</strong><small>See which video comes next, even when autoplay is off.</small></span></label>
             </div>
           </section>
 
           <section id="settingsApp" class="settings-section" role="tabpanel" aria-labelledby="settingsAppTab" tabindex="0" hidden>
             <h3>Thumbnails</h3>
             <div class="settings-toggles">
-              <label class="settings-toggle"><input name="blur" type="checkbox"><span><strong>Blur thumbnails</strong><small>Reveal a thumbnail on hover or keyboard focus.</small></span></label>
-              <label class="settings-toggle"><input id="chkScrub" name="hoverScrub" type="checkbox" aria-labelledby="settingsHoverTitle" aria-describedby="previewState"><span><strong id="settingsHoverTitle">Hover previews</strong><small id="previewState"></small></span></label>
+              <label class="settings-toggle"><input name="blur" type="checkbox"><span><strong>Blur thumbnails</strong><small>Point to a video or use Tab to reveal its thumbnail.</small></span></label>
+              <label class="settings-toggle"><input id="chkScrub" name="hoverScrub" type="checkbox" aria-labelledby="settingsHoverTitle" aria-describedby="previewHint previewState"><span><strong id="settingsHoverTitle">Hover previews</strong><small id="previewHint">Move your pointer across a thumbnail to preview different parts of the video.</small><small id="previewState"></small></span></label>
             </div>
             <label class="settings-field">
               <span>Open Archive in</span>
               <select class="select" name="browserMode" aria-describedby="browserHint">
-                <option value="auto">Detected browser (app window)</option>
-                <option value="custom">Custom browser (app window)</option>
-                <option value="system">System browser (regular tab)</option>
+                <option value="auto">App window (automatic)</option>
+                <option value="custom">App window (choose a browser)</option>
+                <option value="system">Tab in my default browser</option>
               </select>
               <small id="browserHint">Applies the next time you open Archive.</small>
             </label>
-            <p id="systemBrowserWarning" class="settings-notice" hidden>The system browser opens a regular tab. Archive activity may appear in your browser history.</p>
+            <p id="systemBrowserWarning" class="settings-notice" hidden>Your browser may save Archive activity in its history.</p>
             <label id="settingsBrowserPath" class="settings-field" hidden>
-              <span>Browser executable</span>
+              <span>Full path to your browser’s .exe file</span>
               <input class="tag-input" name="browserPath" type="text" spellcheck="false" aria-describedby="customBrowserHint" disabled>
-              <small id="customBrowserHint">Enter the full path to a supported Chromium browser executable.</small>
+              <small id="customBrowserHint">For example, <code>C:\Program Files\Google\Chrome\Application\chrome.exe</code>. Use Chrome, Edge or another supported Chromium browser.</small>
             </label>
             <dl id="settingsBrowserSummary" class="settings-summary kv" hidden>
-              <dt>Current launch</dt><dd id="settingsActiveBrowser"></dd>
-              <dt>Next launch</dt><dd id="settingsSavedBrowser"></dd>
+              <dt>Now</dt><dd id="settingsActiveBrowser"></dd>
+              <dt>Next time</dt><dd id="settingsSavedBrowser"></dd>
             </dl>
           </section>
         </fieldset>

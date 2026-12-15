@@ -130,6 +130,7 @@ backs it up first. adding that source again then needs a fresh scan. rebuild
   data**. you can still browse and play, but hidden videos may appear and
   progress won't be saved. if asked for a backup, restore it before restarting.
 - **playback fails:** try **open in vlc** from the file details.
+- **could not load the preview:** check `ffmpeg` and rescan if the source changed.
 - **state won't save:** check free space and write access to `data\`. export state
   before quitting if the error persists. preserve an unreadable `state.json`
   before restoring a backup.

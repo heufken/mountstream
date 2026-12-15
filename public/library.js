@@ -1515,15 +1515,10 @@
 
   function renderPreviewState(p) {
     if (!previewState) return;
-    if (!p || !p.enabled) {
-      previewState.textContent = 'Previews off';
-      previewState.removeAttribute('title');
-      return;
-    }
-    if (p.state === 'running') previewState.textContent = 'Generating preview…';
-    else if (p.state === 'error') previewState.textContent = 'Previews failed';
-    else previewState.textContent = 'Previews on demand';
-    if (p.detail) previewState.title = p.detail;
+    if (p?.enabled && p.state === 'running') previewState.textContent = 'Preparing preview…';
+    else if (p?.enabled && p.state === 'error') previewState.textContent = 'Could not load the preview. Point to the video to try again.';
+    else previewState.textContent = '';
+    if (p?.enabled && p.detail) previewState.title = p.detail;
     else previewState.removeAttribute('title');
   }
 

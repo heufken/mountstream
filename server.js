@@ -384,13 +384,13 @@ async function handleSettings(req, res, p) {
       }
       if (next.browserMode === 'custom' && (next.browserMode !== savedCfg.browserMode ||
           next.browserPath !== savedCfg.browserPath) && !(await toolFileAvailable(next.browserPath))) {
-        throw httpError(400, 'The browser executable was not found.');
+        throw httpError(400, 'Browser not found. Check the path to your browser’s .exe file in App.');
       }
       const nextVlcAvailable = await toolFileAvailable(next.vlcPath);
       if (next.vlcPath && next.vlcPath !== savedCfg.vlcPath && !nextVlcAvailable) {
-        throw httpError(400, 'The VLC executable was not found.');
+        throw httpError(400, 'VLC not found. Check the path to vlc.exe in Playback.');
       }
-      if (body.prefs?.player === 'vlc' && !nextVlcAvailable) throw httpError(400, 'Set an available VLC executable first.');
+      if (body.prefs?.player === 'vlc' && !nextVlcAvailable) throw httpError(400, 'Enter the path to vlc.exe under Playback → VLC location.');
       if (changed && sources?.upgradeSource) {
         throw httpError(409, 'Choose whether to reuse your previous scan in Library before changing sources.');
       }
@@ -429,7 +429,7 @@ async function handleSettings(req, res, p) {
       }
     }
     if (Object.hasOwn(body, 'prefs')) {
-      if (body.prefs?.player === 'vlc' && !vlcAvailable) throw httpError(400, 'Set an available VLC executable first.');
+      if (body.prefs?.player === 'vlc' && !vlcAvailable) throw httpError(400, 'Enter the path to vlc.exe under Playback → VLC location.');
       store.savePrefs(body.prefs);
     }
     syncPreferences();
