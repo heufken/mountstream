@@ -214,6 +214,15 @@ body:has(dialog[open]) { overflow: hidden; }
 .grid .empty p + p { margin-top: 4px; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
 .empty-actions .btn { min-height: 24px; }
+.library-skeleton > div::before, .library-skeleton > div::after {
+  content: ""; display: block; background: var(--panel-2);
+}
+.library-skeleton > div::before { aspect-ratio: 16 / 9; border-radius: 10px; }
+.library-skeleton > div::after { width: 58%; height: 12px; margin: 10px 1px 0; border-radius: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .library-skeleton { animation: skeleton-pulse 1.6s ease-in-out 3; }
+  @keyframes skeleton-pulse { 50% { opacity: .55; } }
+}
 .vcard { min-width: 0; border-radius: 10px; cursor: pointer; }
 .vthumb { position: relative; isolation: isolate; aspect-ratio: 16 / 9; background: var(--panel); overflow: hidden; border-radius: 10px; }
 .vthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -287,6 +296,10 @@ body:has(dialog[open]) { overflow: hidden; }
 
 /* List view (M7) */
 .grid.list { display: block; }
+.library-skeleton.list > div { display: flex; gap: 8px; align-items: center;
+  padding: 6px 8px 6px 38px; border-bottom: 1px solid var(--line); }
+.library-skeleton.list > div::before { width: 48px; flex: none; border-radius: 5px; }
+.library-skeleton.list > div::after { width: min(58%, 260px); margin: 0; }
 .listhead, .vrow { display: grid;
   grid-template-columns: 22px 48px minmax(0, 1fr) 52px 82px 64px 54px 92px 124px;
   gap: 8px; align-items: center; }
@@ -575,6 +588,8 @@ body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
   .listhead, .vrow { grid-template-columns: 16px 40px minmax(0, 1fr) 88px; gap: 6px; padding-inline: 3px; }
   .listhead > :nth-child(n+4):nth-child(-n+8), .vrow > :nth-child(n+4):nth-child(-n+8) { display: none; }
   .vrow-thumb { width: 40px; height: 23px; }
+  .library-skeleton.list > div { gap: 6px; padding-inline-start: 25px; }
+  .library-skeleton.list > div::before { width: 40px; }
   .vrow-acts { flex-wrap: wrap; }
 }
 

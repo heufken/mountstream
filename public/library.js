@@ -12,6 +12,7 @@
   }
 
   const grid = $('grid');
+  const skeleton = $('librarySkeleton');
   const facetList = $('facetList');
   const facets = $('facets');
   const filtersBtn = $('btnFilters');
@@ -79,14 +80,16 @@
   const copiesNote = $('copiesNote');
 
   const GROUPS = [
-    { key: 'source', label: 'Source', open: true, limit: 30 },
-    { key: 'series', label: 'Series', open: false, limit: 30, sort: 'count' },
+    { key: 'location', label: 'Library source', open: true, limit: 30 },
     { key: 'folder', label: 'Folder', open: true, limit: 30 },
+    { key: 'source', label: 'Filename category', open: false, limit: 30 },
+    { key: 'series', label: 'Series', open: false, limit: 30, sort: 'count' },
     { key: 'tag', label: 'Tags', open: false, limit: 30 },
     { key: 'ext', label: 'Extension', open: false, limit: 20 },
     { key: 'year', label: 'Year', open: false, limit: 20 },
   ];
-  const SORTS = new Set(['path', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
+  const VIDEO_GROUPS = GROUPS.filter(({ key }) => key !== 'location' && key !== 'folder');
+  const SORTS = new Set(['path', 'location', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
   const COLLECTIONS = new Set(['continue', 'favorite']);
   const ACTION_ICONS = { fav: 'star', seen: 'seen', hide: 'eye-off', tags: 'tag', copies: 'copies' };
   const CHUNK = 120;
@@ -94,6 +97,8 @@
 
   const items = Object.create(null);
   const tagLabels = new Map();
+  let locationLabels = new Map();
+  let locationNames = new Map();
   const selectedIds = new Set();
   let undoHiddenIds = [];
   let bulkNoticeMotion;
@@ -123,10 +128,13 @@
   let libraryReady = false;
   let libraryLoading = false;
   let libraryRevision = -1;
+  let sourceRevision = -1;
   let wantedLibraryRevision = 0;
   let catalogFailure = '';
 
-  let emptyState = 'Connecting to the library…';
+  let mountState = 'idle';
+  let catalogAvailable = false;
+  let emptyState = 'No videos indexed yet. Use Rescan to check your source.';
   let previewsInfo = null;
   let view = 'grid';
   let density = 40;
@@ -184,8 +192,7 @@
     const paths = Array.isArray(video.paths) ? video.paths : [];
     video._name = String(video.name || '').toLowerCase();
     video._path = paths.map((p) => String(p.rel || '')).join(' ').toLowerCase();
-    video._pathSort = paths.length ? String(paths[0].rel || '') : '';
-    video._mtime = paths.length ? Number(paths[0].mtimeMs) || 0 : 0;
+    if (video.folders.length === 1) for (const entry of paths) entry._folder = video.folders[0];
     video._ext = String(video.ext || (paths[0] && paths[0].ext) || extOf(video.name)).toLowerCase();
     video._source = String(video.source || 'Other');
     video._series = video.series == null ? '' : String(video.series);
@@ -204,21 +211,25 @@
   }
 
   function passesFacets(video, skipKey) {
-    for (const group of GROUPS) {
+    if (skipKey !== 'location' && skipKey !== 'folder' && !video._preferred) return false;
+    for (const group of VIDEO_GROUPS) {
       if (group.key === skipKey) continue;
       const set = selected[group.key];
       if (!set.size) continue;
       if (group.key === 'tag') {
         if (!items[video.id]?.tags?.some((tag) => set.has(tag.toLowerCase()))) return false;
-      } else if (group.key === 'folder' ? !video.folders.some((folder) => set.has(folder))
-        : !set.has(valueOf(video, group.key))) return false;
+      } else if (!set.has(valueOf(video, group.key))) return false;
     }
     return true;
   }
 
   function sortList(list) {
-    const byPath = (a, b) => collator.compare(a._pathSort, b._pathSort);
+    const byPath = (a, b) => collator.compare(a._preferred.rel, b._preferred.rel);
     switch (sort) {
+      case 'location':
+        list.sort((a, b) => collator.compare(locationNames.get(a._preferred.sourceId),
+          locationNames.get(b._preferred.sourceId)) || byPath(a, b));
+        break;
       case 'newest':
         list.sort((a, b) => b._mtime - a._mtime || byPath(a, b));
         break;
@@ -424,13 +435,26 @@
     }
   }
 
+  function folderLabel(video) {
+    const entry = video._preferred;
+    const folder = S.copyFolder(entry);
+    return locationLabels.size > 1 || sort === 'location' || selected.location.size
+      ? locationNames.get(entry.sourceId) + ' · ' + folder : folder;
+  }
+
+  function videoTitle(video) {
+    let title = video.name;
+    for (const entry of video.paths) title += '\n' + entry.sourceLabel + ' · ' + entry.rel;
+    return title;
+  }
+
   function listRow(video) {
     const item = curationAvailable && items[video.id] || {};
     const paths = Array.isArray(video.paths) ? video.paths : [];
     const el = document.createElement('article');
     el.className = 'vrow' + (selectedIds.has(video.id) ? ' selected' : '');
     el.dataset.id = video.id;
-    el.title = (video.name || '') + (paths.length ? '\n' + paths.map((p) => p.rel).join('\n') : '');
+    el.title = videoTitle(video);
 
     const pick = document.createElement('input');
     pick.type = 'checkbox';
@@ -476,8 +500,7 @@
     flags(title, item);
     const sub = document.createElement('div');
     sub.className = 'vrow-sub';
-    const bits = [video._source && video._source !== 'Other' ? video._source : '',
-      video._series, video.folders.join(', ')].filter(Boolean);
+    const bits = [folderLabel(video), video._source !== 'Other' ? video._source : '', video._series].filter(Boolean);
     if (item.tags && item.tags.length) bits.push(item.tags.join(', '));
     sub.textContent = bits.join(' · ');
     nameWrap.append(title, sub);
@@ -553,7 +576,7 @@
     const el = document.createElement('article');
     el.className = 'vcard' + (selectedIds.has(video.id) ? ' selected' : '');
     el.dataset.id = video.id;
-    el.title = (video.name || '') + (paths.length ? '\n' + paths.map((p) => p.rel).join('\n') : '');
+    el.title = videoTitle(video);
 
     const thumb = document.createElement('div');
     thumb.className = 'vthumb';
@@ -602,7 +625,7 @@
 
     const line1 = document.createElement('div');
     line1.className = 'vline';
-    line1.textContent = video.folders[0] || 'Library';
+    line1.textContent = folderLabel(video);
     flags(line1, item);
 
     const metadata = document.createElement('div');
@@ -690,8 +713,7 @@
       fav + (fav === 1 ? ' favorite' : ' favorites') + ' · ' + seen + ' seen · ' + hidden + ' hidden · ' +
       savedSearches.length + (savedSearches.length === 1 ? ' saved view' : ' saved views');
     curationClear.disabled = count === 0;
-    hiddenCount.textContent = String(hidden);
-    updateFavoriteCount();
+    updateShelfCounts();
   }
 
   function refreshTags() {
@@ -1023,7 +1045,10 @@
   }
 
   function playFromLibrary(id) {
-    if (P.get().player === 'vlc') return copyAction('/api/vlc/' + id, resultInfo);
+    if (P.get().player === 'vlc') {
+      const copy = videoById(id).preferredCopy;
+      return copyAction('/api/vlc/' + id + (copy ? '?copy=' + encodeURIComponent(copy) : ''), resultInfo);
+    }
     return window.ArchivePlayer.open(id, visible);
   }
 
@@ -1031,6 +1056,7 @@
     const video = videoById(id);
     if (!video) return;
     const paths = Array.isArray(video.paths) ? video.paths : [];
+    copiesDialog.dataset.id = id;
     copiesTitle.textContent = (video.name || 'Copies') + ' · ' + paths.length + ' copies';
     copiesList.textContent = '';
     copiesNote.textContent = '';
@@ -1155,6 +1181,26 @@
     if (sentinel.getBoundingClientRect().top < window.innerHeight + 600) appendChunk();
   }
 
+  function sourceAvailable() {
+    if (catalogAvailable) return true;
+    return mountState === 'mounted' || mountState === 'external' || mountState === 'local';
+  }
+
+  function renderAvailability() {
+    const connecting = mountState === 'idle' || mountState === 'starting';
+    const available = sourceAvailable();
+    const message = mountState === 'unconfigured' ? 'Add a library source in Settings to get started.'
+      : connecting && !available ? 'Connecting to the library sources…'
+      : !available ? 'Library source unavailable. Open Status for details.'
+        : libraryRevision < 0 ? 'Loading library…' : '';
+    skeleton.hidden = available ? libraryRevision >= 0 || !!catalogFailure : !connecting;
+    grid.hidden = !!message;
+    if (message) {
+      if (resultInfo.textContent !== message) resultInfo.textContent = message;
+      resultInfo.removeAttribute('title');
+    }
+  }
+
   function renderGrid(keepDepth) {
     const focused = document.activeElement;
     const depth = keepDepth ? Math.max(renderPos, CHUNK) : CHUNK;
@@ -1164,6 +1210,10 @@
     grid.className = view === 'list' ? 'grid list' : 'grid';
     applyDensity();
     renderPos = 0;
+    if (grid.hidden) {
+      sentinel.hidden = true;
+      return;
+    }
     if (view === 'list' && !curationViewBlocked) grid.append(listHead());
     if (curationViewBlocked || !visible.length) {
       grid.append(emptyResults());
@@ -1176,6 +1226,7 @@
   }
 
   function displayValue(group, value) {
+    if (group.key === 'location') return locationNames.get(value) || 'Loading source…';
     if (group.key === 'tag') return tagLabels.get(value) || value;
     return group.key === 'ext' ? value.toUpperCase() : value;
   }
@@ -1246,7 +1297,8 @@
 
   const facetResults = $('facetResults');
   function renderFacets() {
-    const matches = curationViewBlocked || catalogFailure && libraryRevision < 0 ? 'Results unavailable'
+    const matches = mountState === 'unconfigured' ? 'No library sources'
+      : curationViewBlocked || catalogFailure && libraryRevision < 0 ? 'Results unavailable'
       : libraryRevision < 0 || grid.hidden ? 'Loading results…'
         : visible.length.toLocaleString() + (visible.length === 1 ? ' match' : ' matches');
     if (facetResults.textContent !== matches) facetResults.textContent = matches;
@@ -1268,8 +1320,8 @@
       const counts = new Map();
       for (const video of unavailable ? [] : queryMatches) {
         if (!passesFacets(video, group.key)) continue;
-        if (group.key === 'folder') {
-          for (const folder of video.folders) counts.set(folder, (counts.get(folder) || 0) + 1);
+        if (group.key === 'location' || group.key === 'folder') {
+          S.countPaths(counts, video._matchingPaths, selected, group.key);
           continue;
         }
         if (group.key === 'tag') {
@@ -1283,7 +1335,8 @@
         if (!value) continue;
         counts.set(value, (counts.get(value) || 0) + 1);
       }
-      for (const value of unavailable ? [] : selected[group.key]) {
+      const choices = group.key === 'location' && libraryRevision >= 0 ? locationLabels.keys() : selected[group.key];
+      for (const value of unavailable ? [] : choices) {
         if (!counts.has(value)) counts.set(value, 0);
       }
 
@@ -1330,6 +1383,7 @@
           const name = document.createElement('span');
           name.className = 'facet-name';
           name.textContent = displayValue(group, value);
+          row.title = group.key === 'location' ? locationLabels.get(value) || name.textContent : name.textContent;
           const num = document.createElement('span');
           num.className = 'facet-count';
           num.textContent = String(count);
@@ -1375,6 +1429,7 @@
 
   function applyDensity() {
     grid.dataset.density = density;
+    skeleton.dataset.density = density;
   }
 
   function syncCollections() {
@@ -1400,14 +1455,17 @@
     apply({ push: true });
   }
 
-  function updateFavoriteCount() {
+  function updateShelfCounts() {
     if (!curationAvailable) return;
-    let count = 0;
+    let favorites = 0;
+    let hidden = 0;
     for (const video of videos) {
       const item = items[video.id];
-      if (item?.fav && !item.hidden) count++;
+      if (item?.hidden) hidden++;
+      else if (item?.fav) favorites++;
     }
-    favoriteCount.textContent = String(count);
+    favoriteCount.textContent = String(favorites);
+    hiddenCount.textContent = String(hidden);
   }
 
   function updateDupCount() {
@@ -1419,6 +1477,7 @@
   }
 
   function syncViewControls() {
+    skeleton.classList.toggle('list', view === 'list');
     viewGridBtn.classList.toggle('active', view === 'grid');
     viewGridBtn.setAttribute('aria-pressed', view === 'grid' ? 'true' : 'false');
     viewListBtn.classList.toggle('active', view === 'list');
@@ -1520,6 +1579,7 @@
     selected = emptySelected();
     for (const group of GROUPS) {
       for (const value of params.getAll(group.key)) {
+        if (group.key === 'location' && !/^[0-9a-f]+$/.test(value)) continue;
         if (value) selected[group.key].add(group.key === 'tag' ? value.toLowerCase() : value);
       }
     }
@@ -1535,11 +1595,14 @@
   function apply(opts) {
     const options = opts || {};
     const started = performance.now();
+    const locationsChanged = libraryRevision >= 0 && (selected.location.size || options.removedSource) &&
+      S.pruneLocations(selected, locationLabels, videos, options.removedSource);
     parsed = S.parse(q);
     curationViewBlocked = !curationAvailable && (Boolean(collection) || hiddenOnly || sort === 'recent' || selected.tag.size > 0 ||
       parsed.terms.some((term) => term.field === 'tag' ||
         term.field === 'is' && term.values.some((value) => /^(fav|seen|unseen|hidden)$/.test(value))));
     syncCollections();
+    renderAvailability();
     const search = { pathMode, items, showHidden: hiddenOnly };
     queryMatches = grid.hidden || curationViewBlocked ? [] : videos.filter((video) =>
       (collection !== 'continue' || canResume(video)) &&
@@ -1547,7 +1610,17 @@
       (!hiddenOnly || items[video.id]?.hidden) &&
       (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
       S.matches(video, parsed, search));
-    const list = queryMatches.filter((video) => passesFacets(video, null));
+    const filterCopy = S.copyFilter(parsed, pathMode);
+    const list = queryMatches.filter((video) => {
+      const paths = video.paths;
+      video._matchingPaths = filterCopy && paths.length > 1 ? paths.filter(filterCopy) : paths;
+      const entry = S.preferredPath(video._matchingPaths, selected);
+      video._preferred = entry;
+      if (!passesFacets(video, null)) return false;
+      video._mtime = Number(entry.mtimeMs) || 0;
+      video.preferredCopy = paths.length > 1 && (selected.location.size || selected.folder.size || filterCopy) ? entry.copy : '';
+      return true;
+    });
     sortList(list);
     visible = list;
     renderGrid(options.keepDepth);
@@ -1559,7 +1632,7 @@
       } else updateInfo(performance.now() - started);
     }
     renderCatalogNotice();
-    if (options.write !== false) writeHash(options.push ? 'push' : 'replace');
+    if (options.write !== false || locationsChanged) writeHash(options.push ? 'push' : 'replace');
   }
 
   function restoreView(params, options) {
@@ -1597,7 +1670,9 @@
         catalogFailure = res.status === 401 ? 'auth' : 'load';
       } else {
         const next = await res.json();
-        if (!Number.isInteger(next?.revision) || !Array.isArray(next.videos)) throw new Error('Invalid library response');
+        if (!Number.isInteger(next?.revision) || !Array.isArray(next.videos) || !Array.isArray(next.locations)) {
+          throw new Error('Invalid library response');
+        }
         data = next;
       }
     } catch (_) {
@@ -1608,15 +1683,36 @@
       if (libraryRevision < 0) renderFacets();
       return;
     }
+    // A settings change can arrive while a request for the previous catalog is in flight.
+    if (data.revision < wantedLibraryRevision) return;
     catalogFailure = '';
 
     libraryRevision = data.revision;
+    const nextLabels = new Map(data.locations.map(({ id, label }) => [id, label]));
+    const removedSource = [...locationLabels.keys()].some((id) => !nextLabels.has(id));
+    locationLabels = nextLabels;
+    locationNames = S.locationNames(nextLabels);
     videos = data.videos.map(prepare);
+    if (selectedIds.size) {
+      const missing = new Set(selectedIds);
+      for (const video of videos) {
+        missing.delete(video.id);
+        if (!missing.size) break;
+      }
+      for (const id of missing) selectedIds.delete(id);
+      updateBulkBar();
+    }
+    if (tagDialog.open && !videoById(tagTarget)) tagDialog.close();
+    if (copiesDialog.open) {
+      const id = copiesDialog.dataset.id;
+      if (videoById(id)?.paths.length > 1) openCopiesDialog(id);
+      else copiesDialog.close();
+    }
     updateDupCount();
-    updateFavoriteCount();
+    updateShelfCounts();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
     libState.textContent = 'Library scanned ' + scanned + (data.scan && data.scan.state === 'scanning' ? ' · scanning' : '');
-    apply({ write: false, keepDepth: true });
+    apply({ write: false, keepDepth: true, removedSource });
   }
 
   async function refreshLibrary() {
@@ -1792,15 +1888,35 @@
 
   window.addEventListener('archive:status', (e) => {
     const s = e.detail || {};
-    const m = s.mount?.state;
+    if (s.sourceRevision < sourceRevision) return;
+    const previousMount = mountState;
+    const wasAvailable = sourceAvailable();
+    const sourcesChanged = s.sourceRevision > sourceRevision && libraryRevision >= 0 && s.libraryRevision > libraryRevision;
+    sourceRevision = s.sourceRevision;
+    mountState = s.mount.state;
+    catalogAvailable = !!s.catalogAvailable;
     const scan = s.scan?.state;
-    emptyState = !s.configured ? 'Connect a library source to get started.'
-      : m === 'error' || m === 'unmounted' ? 'Library source unavailable. Open Status for details.'
-        : m === 'idle' || m === 'starting' ? 'Connecting to the library source…'
-          : scan === 'scanning' || scan === 'starting' ? 'Scanning for videos…'
-            : scan === 'error' || scan === 'stalled' ? 'Could not finish the scan. Open Status for details.'
-              : scan === 'done' ? 'No supported videos found in this folder.'
-                : 'No videos indexed yet. Use Rescan to check your source.';
+    emptyState = mountState === 'disabled' ? 'All library sources are disabled. Enable a source in Settings.'
+      : scan === 'scanning' || scan === 'starting' ? 'Scanning for videos…'
+      : scan === 'error' || scan === 'stalled' ? 'Could not finish the scan. Open Status for details.'
+        : scan === 'done' ? 'No supported videos found in the scanned folders.'
+          : 'No videos indexed yet. Use Rescan to check your sources.';
+    if (sourcesChanged) {
+      libraryRevision = -1;
+      videos = [];
+      libState.textContent = '';
+      clearSelection();
+      if (copiesDialog.open) copiesDialog.close();
+      if (tagDialog.open) tagDialog.close();
+      updateDupCount();
+      updateShelfCounts();
+    }
+    if (sourcesChanged || wasAvailable !== sourceAvailable()) {
+      catalogFailure = '';
+      apply({ write: false, keepDepth: true });
+    } else if (previousMount !== mountState) {
+      renderAvailability();
+    }
     const empty = !curationViewBlocked && !videos.length && grid.querySelector('.empty');
     if (empty && empty.textContent !== emptyState) empty.textContent = emptyState;
     if (s.previews) {
@@ -2132,6 +2248,7 @@
 
   readHash();
   syncControls();
+  syncViewControls();
   syncCollections();
   (async () => {
     await Promise.all([loadState(), loadStatus()]);

@@ -611,6 +611,7 @@
   function loadCurrent() {
     current = queue[index];
     if (!current) return;
+    copy = current.preferredCopy || '';
     item = stateItems?.[current.id] || {};
     duration = Number(current.durationSec) || 0;
     titleEl.textContent = current.name || '(untitled)';
@@ -708,7 +709,6 @@
     const next = index + delta;
     if (next < 0 || next >= queue.length) return;
     index = next;
-    copy = '';
     loadCurrent();
   }
 
@@ -930,10 +930,10 @@
     setupMediaSession();
     setButtonIcon(pipBtn, 'pip', 'Picture in picture');
     syncVolume();
-    queue = Array.isArray(list) ? list.filter((v) => v && v.id).slice() : [];
+    queue = list.map((entry) => entry.paths.length > 1 ? { ...entry } : entry);
     index = queue.findIndex((v) => v.id === id);
     if (index < 0) return;
-    copy = typeof opts?.copy === 'string' ? opts.copy : '';
+    if (typeof opts?.copy === 'string') queue[index].preferredCopy = opts.copy;
     lastFocus = document.activeElement;
     lastFocusId = id;
     libraryScroll = window.scrollY;
@@ -966,6 +966,7 @@
       setMediaState('none');
     }
     current = null;
+    queue = [];
     copy = '';
     restoreLibraryFocus();
     window.scrollTo(0, libraryScroll);

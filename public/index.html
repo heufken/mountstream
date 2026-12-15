@@ -123,7 +123,7 @@
 
   <main id="libraryMain" class="library shell" hidden>
     <h1 id="libraryTitle" tabindex="-1">Library</h1>
-    <p class="library-count muted" id="resultInfo" role="status">Loading library...</p>
+    <p class="library-count muted" id="resultInfo" role="status">Connecting to the library source…</p>
     <div class="curation-notice">
       <span id="curationNotice" role="status"></span>
       <button id="btnRetryCuration" class="btn btn-small" type="button" hidden>Retry curation</button>
@@ -161,6 +161,7 @@
           <select id="sort" class="select select-trigger" aria-label="Sort videos">
             <button type="button"><selectedcontent></selectedcontent><svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
             <option value="path">File order</option>
+            <option value="location">Library source</option>
             <option value="newest">Newest</option>
             <option value="oldest">Oldest</option>
             <option value="largest">Largest</option>
@@ -239,7 +240,11 @@
         <div id="facetList"></div>
       </aside>
       <div class="library-results">
-        <div id="grid" class="grid"></div>
+        <div id="librarySkeleton" class="grid library-skeleton" aria-hidden="true">
+          <div></div><div></div><div></div><div></div>
+          <div></div><div></div><div></div><div></div>
+        </div>
+        <div id="grid" class="grid" hidden></div>
         <div id="sentinel" class="sentinel" hidden></div>
       </div>
     </div>
