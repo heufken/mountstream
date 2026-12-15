@@ -15,10 +15,28 @@ const facets = require('./lib/facets');
 const store = require('./lib/state');
 const media = require('./lib/media');
 const previews = require('./lib/previews');
-const { delay, probeHello, killChildren, statWithTimeout } = require('./lib/util');
+const { delay, probeHello, killChildren, statWithTimeout, run, POWERSHELL } = require('./lib/util');
 
 const VERSION = '0.10.0';
 const args = process.argv.slice(2);
+const FOLDER_PICKER = Buffer.from(`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = [System.Windows.Forms.FolderBrowserDialog]::new()
+$dialog.Description = 'Choose a folder for Archive'
+$dialog.ShowNewFolderButton = $false
+$owner = [System.Windows.Forms.Form]::new()
+$owner.TopMost = $true
+try {
+  if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::WriteLine($dialog.SelectedPath)
+  }
+} finally {
+  $dialog.Dispose()
+  $owner.Dispose()
+}
+`, 'utf16le').toString('base64');
 
 let cfg = null;
 let savedCfg = null;
@@ -26,6 +44,7 @@ let sourceInitialized = false;
 let previewDefault = false;
 let vlcAvailable = false;
 let settingsBusy = false;
+let pickingFolder = false;
 const EMPTY_VIDEOS = { videos: {} };
 const SOURCE_KEYS = ['sourceMode', 'sourceRoot', 'remote', 'driveLetter'];
 let httpServer = null;
@@ -306,7 +325,34 @@ function settingsCandidate(patch) {
   catch (e) { throw httpError(400, e.message); }
 }
 
+async function browseFolder(res) {
+  if (process.platform !== 'win32') throw httpError(501, 'Folder browsing needs Windows. Enter the path instead.');
+  if (shuttingDown) throw httpError(503, 'Archive is shutting down.');
+  if (pickingFolder) throw httpError(409, 'A folder picker is already open.');
+  const request = new AbortController();
+  const onClose = () => request.abort();
+  res.once('close', onClose);
+  pickingFolder = true;
+  try {
+    const picked = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', FOLDER_PICKER],
+      { signal: request.signal, timeoutMs: 300000, maxBuffer: 65536 });
+    if (request.signal.aborted) return;
+    if (picked.code !== 0) throw httpError(503, picked.timedOut
+      ? 'The folder picker timed out. Open it again or enter the path.'
+      : 'Could not open the Windows folder picker. Enter the path instead.');
+    const folder = picked.stdout.replace(/\r?\n$/, '');
+    if (folder && (!path.isAbsolute(folder) || /[\r\n\0]/.test(folder))) {
+      throw httpError(500, 'The folder picker did not return a folder path. Enter the path instead.');
+    }
+    return sendJson(res, 200, { folder: folder || null });
+  } finally {
+    pickingFolder = false;
+    res.removeListener('close', onClose);
+  }
+}
+
 async function handleSettings(req, res, p) {
+  if (p === '/api/settings/browse-folder' && req.method === 'POST') return browseFolder(res);
   if (p === '/api/settings/check' && req.method === 'POST') {
     const body = await readJsonBody(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Invalid settings check.');
@@ -532,7 +578,7 @@ async function handleRequest(req, res) {
 
   if (p === '/api/status') return sendJson(res, 200, statusSnapshot());
 
-  if (p === '/api/settings' || p === '/api/settings/check') {
+  if (p === '/api/settings' || p === '/api/settings/check' || p === '/api/settings/browse-folder') {
     try { return await handleSettings(req, res, p); }
     catch (e) {
       if (!e.status || e.status >= 500) log.error('Settings request failed', e);

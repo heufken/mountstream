@@ -78,6 +78,10 @@ test('local setup checks, indexes and streams without rclone; settings persist s
   const unconfigured = await (await request('/api/settings')).json();
   assert.equal(unconfigured.configured, false);
   assert.equal((await request('/api/settings', 'PATCH', { prefs: { blur: true } }, { Origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await fetch(base + '/api/settings/browse-folder', { method: 'POST' })).status, 401);
+  assert.equal((await request('/api/settings/browse-folder')).status, 405);
+  assert.equal((await request('/api/settings/browse-folder', 'POST', undefined, { Origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await request('/api/settings/browse-folder', 'POST', undefined, { 'X-Archive': '' })).status, 403);
 
   const missing = { sourceMode: 'local', sourceRoot: path.join(root, 'missing') };
   const rejected = await request('/api/settings', 'PATCH', { machine: missing });

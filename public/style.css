@@ -468,6 +468,10 @@ body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
 .settings-fields { display: grid; gap: 12px; margin-top: 14px; }
 .settings-field { display: grid; gap: 4px; min-width: 0; font-weight: 600; }
 .settings-field :is(.tag-input, .select) { width: 100%; min-width: 0; min-height: 38px; border-color: var(--line-2); }
+.source-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.source-folder .btn { white-space: nowrap; }
+.source-folder-help { display: grid; }
+.source-folder-help .form-feedback:not(:empty) { margin-top: 4px; }
 .settings-field :is(.tag-input, .select)[aria-invalid="true"] { border-color: var(--bad); }
 .settings-field small, .settings-toggle small, .source-choice small, .settings-health { color: var(--mut); font-size: 12px; font-weight: 400; }
 .settings-toggles { display: grid; gap: 0; }

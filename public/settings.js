@@ -34,16 +34,19 @@
     remotes.id = name + 'Remotes';
     field(form, 'remote').setAttribute('list', remotes.id);
     for (const hint of fields.querySelectorAll('[data-source-hint]')) {
-      const control = hint.closest('label').querySelector('input');
-      const label = hint.closest('label').querySelector('span');
+      const group = hint.closest('.settings-field');
+      const control = group.querySelector('input');
+      const label = group.querySelector('label, span');
       label.id = name + '-' + control.name + '-label';
       hint.id = name + '-' + control.name + '-hint';
+      if (label instanceof HTMLLabelElement) label.htmlFor = control.id = name + '-' + control.name;
       control.setAttribute('aria-labelledby', label.id);
       control.setAttribute('aria-describedby', hint.id);
     }
     return {
       form, remotes, controls: $(name + 'Controls'), feedback: $(name + 'Feedback'), checks: $(name + 'Checks'),
       remoteStatus: fields.querySelector('[data-remote-status]'),
+      browse: fields.querySelector('[data-browse-folder]'), folderFeedback: fields.querySelector('[data-folder-feedback]'),
       sourceModes: fields.querySelectorAll('[data-source-mode]'), check: form.querySelector('[data-check-source]'),
     };
   }
@@ -135,11 +138,16 @@
     settings.controls.disabled = busy || !snapshot;
     $('setupRetry').disabled = Boolean(loading);
     $('settingsRetry').disabled = Boolean(loading);
-    setup.form.querySelector('[type="submit"]').disabled = busy;
-    for (const view of [setup, settings]) view.check.disabled = busy || Boolean(view.checkRequest);
+    const browsing = Boolean(setup.folderRequest || settings.folderRequest);
+    setup.form.querySelector('[type="submit"]').disabled = busy || browsing;
+    for (const view of [setup, settings]) {
+      view.check.disabled = busy || browsing || Boolean(view.checkRequest);
+      if (browsing) view.browse.setAttribute('aria-disabled', 'true');
+      else view.browse.removeAttribute('aria-disabled');
+    }
     if (!settings.baseline) return;
     const { machine, prefs } = changes();
-    settingsSave.disabled = busy || !(machine || prefs);
+    settingsSave.disabled = busy || browsing || !(machine || prefs);
     settingsSave.textContent = !snapshot.configured && machine?.sourceMode ? 'Connect & scan' : 'Save changes';
   }
 
@@ -214,8 +222,45 @@
     view.checkRequest = null;
   }
 
+  async function browseFolder(view) {
+    if (loading || saving || setup.folderRequest || settings.folderRequest) return;
+    const request = new AbortController();
+    const input = field(view.form, 'sourceRoot');
+    const feedback = view.folderFeedback;
+    view.folderRequest = request;
+    feedback.dataset.kind = '';
+    feedback.textContent = 'Choose a folder in the Windows dialog…';
+    updateActions();
+    try {
+      const { folder } = await json('/api/settings/browse-folder', 'Could not open the folder picker. Enter the path instead.',
+        'POST', undefined, request.signal);
+      if (request.signal.aborted) return;
+      feedback.textContent = '';
+      if (folder !== null) {
+        input.value = folder;
+        cancelCheck(view);
+        result(view);
+        feedback.textContent = 'Folder selected.';
+        if (document.activeElement === view.browse) input.focus();
+      }
+    } catch (error) {
+      if (!request.signal.aborted) {
+        feedback.dataset.kind = 'fail';
+        feedback.textContent = error.message;
+      }
+    } finally {
+      view.folderRequest = null;
+      updateActions();
+    }
+  }
+
+  function cancelBrowse(view) {
+    view.folderRequest?.abort();
+    view.folderFeedback.textContent = '';
+  }
+
   async function checkSource(view) {
-    if (saving || view.checkRequest) return;
+    if (saving || view.checkRequest || setup.folderRequest || settings.folderRequest) return;
     const request = new AbortController();
     view.checkRequest = request;
     const source = sourceDraft(machineDraft(view.form));
@@ -323,7 +368,8 @@
   }
 
   async function save(view) {
-    if (loading || saving || !snapshot || view === settings && settingsSave.disabled) return;
+    if (loading || saving || !snapshot || setup.folderRequest || settings.folderRequest ||
+        view === settings && settingsSave.disabled) return;
     const source = sourceDraft(machineDraft(view.form));
     const patch = view === setup
       ? { machine: { ...changed(source, setup.baseline), sourceMode: source.sourceMode } }
@@ -360,11 +406,13 @@
 
   for (const view of [setup, settings]) {
     view.check.addEventListener('click', () => checkSource(view));
+    view.browse.addEventListener('click', () => browseFolder(view));
     view.form.addEventListener('submit', (event) => {
       event.preventDefault();
       save(view);
     });
     view.form.addEventListener('input', (event) => {
+      if (event.target.name === 'sourceMode' || event.target.name === 'sourceRoot') cancelBrowse(view);
       cancelCheck(view);
       result(view);
       updateFields(view);
@@ -418,6 +466,7 @@
   window.addEventListener('archive:settings', ({ detail }) => openSettings(detail === 'playback' ? tabs[1] : tabs[0]));
   settingsPanel.addEventListener('close', () => {
     cancelCheck(settings);
+    cancelBrowse(settings);
     settingsButton.setAttribute('aria-expanded', 'false');
   });
   $('setupRetry').addEventListener('click', loadSettings);

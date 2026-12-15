@@ -87,11 +87,17 @@
       </div>
     </fieldset>
     <div class="settings-fields" data-source-mode="local">
-      <label class="settings-field">
-        <span>Folder path</span>
-        <input class="tag-input" name="sourceRoot" type="text" spellcheck="false" placeholder="D:\Videos">
-        <small data-source-hint>Enter a full Windows path, including its drive letter, or a network share path.</small>
-      </label>
+      <div class="settings-field">
+        <label>Folder path</label>
+        <div class="source-folder">
+          <input class="tag-input" name="sourceRoot" type="text" spellcheck="false" placeholder="D:\Videos">
+          <button class="btn" type="button" data-browse-folder>Browse…</button>
+        </div>
+        <div class="source-folder-help">
+          <small data-source-hint>Choose a folder or enter a full Windows or network share path.</small>
+          <div class="form-feedback" data-folder-feedback role="status"></div>
+        </div>
+      </div>
     </div>
     <div class="settings-fields" data-source-mode="rclone" hidden>
       <div class="source-remote-fields">
