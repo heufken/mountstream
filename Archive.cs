@@ -15,6 +15,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("Archive launcher")]
 [assembly: AssemblyDescription("Starts the local Archive server and opens its window")]
@@ -40,6 +41,25 @@ static class Launcher
     const int SHCNE_DRIVEREMOVED = 0x00000080;
     const uint SHCNF_PATHW = 0x0005;
     const uint SHCNF_FLUSH = 0x1000;
+
+    const int LogLimit = 1024 * 1024;
+    const uint GenericWrite = 0x40000000;
+    const uint ReadAttributes = 0x80;
+    const uint OpenReparsePoint = 0x00200000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInformation
+    {
+        public FileAttributes Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
+        FileMode mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation info);
 
     static string logPath;
 
@@ -334,12 +354,61 @@ static class Launcher
         return BootstrapPort;
     }
 
+    static bool EnsureLogDirectory(DirectoryInfo dir)
+    {
+        DirectoryInfo parent = dir.Parent;
+        if (parent != null && !EnsureLogDirectory(parent)) return false;
+        if (!dir.Exists) dir.Create();
+        return (File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) == 0;
+    }
+
+    // .NET Framework's FileInfo does not expose hard-link counts.
+    static FileStream OpenLog(string path, FileMode mode)
+    {
+        SafeFileHandle handle = CreateFile(path, GenericWrite | ReadAttributes, FileShare.Read, IntPtr.Zero,
+            mode, OpenReparsePoint, IntPtr.Zero);
+        FileInformation info;
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) || info.Links != 1 ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+        {
+            handle.Dispose();
+            throw new IOException("Not a private log file.");
+        }
+        return new FileStream(handle, FileAccess.Write);
+    }
+
     static void Log(string msg)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(logPath));
-            File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine);
+            if (!EnsureLogDirectory(new DirectoryInfo(Path.GetDirectoryName(logPath)))) return;
+            byte[] line = Encoding.UTF8.GetBytes(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg + Environment.NewLine);
+            int length = line.Length;
+            if (length > LogLimit)
+            {
+                length = LogLimit - 2;
+                while ((line[length] & 0xc0) == 0x80) length--;
+                line[length++] = (byte)'\r';
+                line[length++] = (byte)'\n';
+            }
+            using (FileStream file = OpenLog(logPath, FileMode.OpenOrCreate))
+            {
+                if (file.Length + length <= LogLimit)
+                {
+                    file.Seek(0, SeekOrigin.End);
+                    file.Write(line, 0, length);
+                    return;
+                }
+            }
+
+            string previous = logPath + ".1";
+            if (File.Exists(previous))
+            {
+                using (OpenLog(previous, FileMode.Open)) { }
+                File.Replace(logPath, previous, null);
+            }
+            else File.Move(logPath, previous);
+            using (FileStream file = OpenLog(logPath, FileMode.CreateNew)) file.Write(line, 0, length);
         }
         catch (Exception) { }
     }
