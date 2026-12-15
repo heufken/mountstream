@@ -262,6 +262,132 @@ test('one backup per day, pruned to 14', (t) => {
   assert.ok(daily.includes('state-' + stamp + '.json'));
 });
 
+function snapshotName(kind, index) {
+  return `state-${kind}-${1700000000000 + index}-12345678-1234-4123-8123-123456789abc.json`;
+}
+
+test('startup trims old imports and clears separately; housekeeping counts only removed regular files', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const dir = tmp.cfg.backupsDir;
+  fs.mkdirSync(dir);
+  const write = (name) => fs.writeFileSync(path.join(dir, name), 'café');
+  const unrelated = ['state-import-123.json', 'state-import-1700000000000-not-a-uuid.json',
+    snapshotName('manual', 1), snapshotName('import', 1) + '.tmp', 'state-2025-02-31.json'];
+  unrelated.forEach(write);
+  const hardLink = path.join(dir, snapshotName('import', 20));
+  fs.linkSync(path.join(dir, unrelated[0]), hardLink);
+  const junction = path.join(dir, snapshotName('clear', 20));
+  const outside = path.join(tmp.dir, 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, junction, 'junction');
+  const expected = [...unrelated, path.basename(hardLink), path.basename(junction)];
+  for (const kind of ['import', 'clear']) {
+    for (let i = 0; i < 8; i++) {
+      write(snapshotName(kind, i));
+      if (i >= 3) expected.push(snapshotName(kind, i));
+    }
+  }
+
+  const file = path.join(tmp.dir, 'state.json');
+  fs.writeFileSync(file, '{');
+  store.init(tmp.cfg);
+  assert.deepEqual(store.pruneBackups(), { files: 0, bytes: 0 });
+  assert.ok(fs.existsSync(path.join(dir, snapshotName('import', 0))));
+  fs.unlinkSync(file);
+  store.init(tmp.cfg);
+  assert.deepEqual(fs.readdirSync(dir).sort(), expected.sort());
+
+  write(snapshotName('import', 0));
+  write(snapshotName('clear', 0));
+  assert.deepEqual(store.pruneBackups(), { files: 2, bytes: 2 * Buffer.byteLength('café') });
+  assert.deepEqual(fs.readdirSync(dir).sort(), expected);
+  assert.equal(fs.lstatSync(junction).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(hardLink).nlink, 2);
+});
+
+test('same-millisecond and rolled-back changes keep the current backup, even after a locked delete', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  const dir = tmp.cfg.backupsDir;
+  let now = 1750000000000;
+  t.mock.method(Date, 'now', () => now);
+  for (let i = 1; i <= 6; i++) {
+    store.patchItem(ID_A, { plays: i });
+    store.replace({ items: { [ID_A]: { plays: i } } });
+    store.clearItems();
+  }
+  const copies = (kind) => fs.readdirSync(dir).filter((name) => name.startsWith('state-' + kind + '-'))
+    .map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).items[ID_A].plays);
+  for (const kind of ['import', 'clear']) {
+    const saved = copies(kind);
+    assert.equal(saved.length, 5);
+    assert.ok(saved.includes(6));
+  }
+
+  now -= 1000;
+  store.patchItem(ID_A, { plays: 7 });
+  const locked = t.mock.method(fs, 'unlinkSync', () => { throw new Error('file locked'); });
+  store.replace({ items: { [ID_A]: { plays: 7 } } });
+  locked.mock.restore();
+  assert.equal(store.backupFailed(), false);
+  assert.equal(store.pruneBackups().files, 1);
+  store.clearItems();
+  for (const kind of ['import', 'clear']) {
+    const saved = copies(kind);
+    assert.equal(saved.length, 5);
+    assert.ok(saved.includes(7));
+  }
+  store.flushSync();
+});
+
+test('a linked backup directory cannot receive snapshots or lose files to cleanup', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const outside = path.join(tmp.dir, 'outside');
+  fs.mkdirSync(outside);
+  for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(outside, snapshotName('import', i)), '{}');
+  const before = fs.readdirSync(outside).sort();
+  fs.symlinkSync(outside, tmp.cfg.backupsDir, 'junction');
+  fs.writeFileSync(path.join(tmp.dir, 'state.json'), '{"items":{}}');
+  store.init(tmp.cfg);
+  assert.equal(store.backupFailed(), true);
+  assert.throws(() => store.replace({ items: {} }), /regular directory/);
+  assert.deepEqual(store.pruneBackups(), { files: 0, bytes: 0 });
+  assert.deepEqual(fs.readdirSync(outside).sort(), before);
+});
+
+test('daily and pre-change backup errors clear independently without evicting earlier snapshots on failure', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  const dir = tmp.cfg.backupsDir;
+  fs.mkdirSync(dir);
+  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(dir, snapshotName('import', i)), '{}');
+  fs.writeFileSync(path.join(tmp.dir, 'state.json'), '{"items":{}}');
+  const copy = t.mock.method(fs, 'copyFileSync', () => { throw new Error('disk full'); });
+  store.init(tmp.cfg);
+  assert.equal(store.backupFailed(), true);
+  store.patchItem(ID_A, { fav: true });
+  store.clearItems();
+  assert.equal(store.backupFailed(), true);
+  copy.mock.restore();
+  store.flushSync();
+  assert.equal(store.backupFailed(), false);
+
+  const before = fs.readdirSync(dir).sort();
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('disk full'); });
+  assert.throws(() => store.replace({ items: {} }), /disk full/);
+  rename.mock.restore();
+  assert.equal(store.backupFailed(), true);
+  store.backupDaily();
+  assert.equal(store.backupFailed(), true);
+  assert.deepEqual(fs.readdirSync(dir).sort(), before);
+  store.replace({ items: {} });
+  assert.equal(store.backupFailed(), false);
+  store.flushSync();
+});
+
 test('unreadable state stays read-only without replacing its source', (t) => {
   const tmp = tempCfg();
   t.after(tmp.cleanup);
