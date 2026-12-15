@@ -418,6 +418,9 @@ body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
 .status-overview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
   margin: 14px 0 0; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .status-overview p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.storage-warnings { color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
+.storage-warnings:empty { display: none; }
+#storageWarnings:not(:empty) { padding-bottom: 8px; }
 #statusHealthDetail[data-kind="warn"] { color: var(--warn); }
 #statusHealthDetail[data-kind="bad"] { color: var(--bad); }
 .status-section { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
@@ -502,8 +505,19 @@ body:has(dialog[open]) .library-toast, .privacy-on .library-toast { display: non
 #vlcSettings summary { font-weight: 600; }
 #vlcSettings label { margin-block: 8px 4px; }
 #settingsData .modal-actions { margin-block: 12px; }
-.catalog-backups { border-top: 1px solid var(--line); padding-top: 14px; }
-.catalog-backups .status-head { flex-wrap: wrap; margin-bottom: 8px; }
+.catalog-backups, .local-storage { border-top: 1px solid var(--line); padding-top: 14px; }
+:is(.catalog-backups, .local-storage) .status-head { flex-wrap: wrap; margin-bottom: 8px; }
+.local-storage .status-head > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.local-storage h4 { margin: 0; font-size: 14px; }
+#storageDetails { font-size: 13px; font-variant-numeric: tabular-nums; }
+#storageDetails > :is(.status-head, h4) { margin-block: 12px 4px; }
+#storageBreakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 4px 24px; margin-block: 8px; }
+#storageBreakdown > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; }
+#storageBreakdown > div:last-child { font-weight: 650; }
+#storageBreakdown > div:not(:last-child) dt { color: var(--mut); }
+#storageBreakdown dd { margin: 0; }
+#storageBusy:not(:empty), #storageEmpty { margin-top: 4px; }
 #catalogBackup { flex: 1 1 330px; min-width: 0; min-height: 38px; border-color: var(--line-2); }
 #catalogBackup, #catalogBackup option { white-space: normal; overflow-wrap: anywhere; }
 .settings-footer { max-height: 44dvh; overflow: auto; padding: 12px clamp(14px, 3vw, 24px);

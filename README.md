@@ -86,14 +86,30 @@ staging files so interrupted scans can resume.
 favorites, tags, and playback history live in `data\state.json`. use
 **settings → data & backups** to export or restore state.
 
-**index backups** restore the video list for matching sources, not the video
-files. re-add a removed source before restoring its list. rescan afterward.
-to undo a restore, use the backup marked **before restore**. backups and
-retained lists contain private filenames. keep `data\backups\` private.
+under **settings → data & backups → video list backups**, choose **restore list**
+to restore the list for matching sources, not the video files. re-add a
+removed source before restoring its list. rescan afterward. to undo a restore,
+use the backup marked **before restore**. backups and retained lists contain
+private filenames. keep `data\backups\` private.
 
 if a scan drops many files, the app keeps the last completed list and asks for
 review. keep it while checking the source, or recheck to confirm what changed.
 neither action deletes files from the source.
+
+</details>
+
+<details>
+<summary>local storage</summary>
+
+**settings → data & backups → local storage** shows app data usage and lets
+you review a cleanup before it runs. it excludes videos, the browser profile,
+and the rclone disk cache. scheduled cleanup waits for scans and removes only
+recognized temporary files and stale thumbnails, never videos or saved lists.
+thumbnails need 30 days of observed absence before they can be removed.
+
+discarding a saved list for a removed source makes a backup first. adding that
+source again then needs a fresh scan. rebuild `Archive.exe` to pick up launcher
+log rotation.
 
 </details>
 

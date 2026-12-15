@@ -44,6 +44,7 @@
         <button id="btnQuit" class="btn btn-danger icon-btn" type="button" aria-label="Quit Archive" title="Quit Archive"><svg class="icon" aria-hidden="true"><use href="/icons.svg#quit"/></svg></button>
       </div>
     </div>
+    <div id="storageWarnings" class="shell storage-warnings" role="status"></div>
   </header>
 
   <div id="libraryToast" class="library-toast">
@@ -317,6 +318,7 @@
       <span id="libState" class="muted"></span>
       <p id="scanSummary"></p>
       <p id="scanRecovery" class="muted" hidden></p>
+      <p class="storage-warnings" role="status"></p>
     </div>
     <details class="status-section">
       <summary>Diagnostics</summary>
@@ -502,16 +504,68 @@
         </section>
         <section class="catalog-backups" aria-labelledby="catalogBackupsTitle">
           <div class="status-head">
-            <h3 id="catalogBackupsTitle">Index backups</h3>
-            <button id="catalogBackupsRefresh" class="btn" type="button">Refresh</button>
+            <h3 id="catalogBackupsTitle">Video list backups</h3>
+            <button id="catalogBackupsRefresh" class="btn" type="button" aria-label="Refresh video list backups">Refresh</button>
           </div>
-          <p class="muted">Archive keeps up to 7 daily backups and 5 before changes. Restore replaces only indexes for matching sources. Files, settings, favorites and history stay unchanged.</p>
+          <p id="catalogBackupHint" class="muted">Missing videos after a scan? Choose a backup from before the scan. This restores the list, not deleted video files.</p>
           <div class="modal-actions">
-            <select id="catalogBackup" class="select" aria-label="Index backup" disabled></select>
-            <button id="catalogRestore" class="btn" type="button" aria-haspopup="dialog" disabled>Restore index…</button>
+            <select id="catalogBackup" class="select" aria-label="Video list backup" aria-describedby="catalogBackupHint" disabled></select>
+            <button id="catalogRestore" class="btn" type="button" aria-haspopup="dialog" disabled>Restore list…</button>
           </div>
           <p id="catalogBackupBusy" class="muted" role="status"></p>
           <p id="catalogBackupFeedback" class="form-feedback" role="status" tabindex="-1"></p>
+          <details>
+            <summary>How backups work</summary>
+            <p>Archive keeps up to 7 daily backups and 5 more from before changes like removing a source.</p>
+            <p>Only sources in both your library and the backup get their lists restored. Disabled sources count too. If you removed a folder or remote, add it back first.</p>
+            <p>To undo a restore, choose the backup marked <strong>Before restore</strong>.</p>
+          </details>
+        </section>
+        <section class="local-storage" aria-labelledby="storageTitle">
+          <div class="status-head">
+            <h3 id="storageTitle">Local storage</h3>
+            <div>
+              <button id="storageOpen" class="btn" type="button">Open data folder</button>
+              <button id="storageRefresh" class="btn" type="button" aria-label="Refresh local storage">Refresh</button>
+            </div>
+          </div>
+          <p id="settingsStorageWarnings" class="storage-warnings" role="status"></p>
+          <p id="storageFeedback" class="form-feedback" role="status" tabindex="-1"></p>
+          <div id="storageDetails" hidden>
+            <dl id="storageBreakdown" class="settings-summary" aria-label="Local storage use">
+              <div><dt>Thumbnails</dt><dd data-size="thumbnails"></dd></div>
+              <div><dt>Previews</dt><dd data-size="previews"></dd></div>
+              <div><dt>Video lists</dt><dd data-size="catalog"></dd></div>
+              <div><dt>Backups</dt><dd data-size="backups"></dd></div>
+              <div><dt>Logs</dt><dd data-size="logs"></dd></div>
+              <div><dt>Favorites, tags and history</dt><dd data-size="curation"></dd></div>
+              <div><dt>Temporary files</dt><dd data-size="temporary"></dd></div>
+              <div><dt>Total</dt><dd id="storageTotal"></dd></div>
+            </dl>
+            <p class="muted">Archive cleans up when it starts and once a day. It also removes old logs and backups.
+              <span id="storageLastCleanup"></span></p>
+            <div class="status-head">
+              <h4>Files you can clean up now</h4>
+              <button id="storageClean" class="btn" type="button" aria-haspopup="dialog" disabled>Clean up…</button>
+            </div>
+            <div id="storageEligible">
+              <p id="storageThumbnails"></p>
+              <p id="storageTemporary"></p>
+            </div>
+            <p id="storageEmpty" class="muted" hidden>Nothing to clean up.</p>
+            <p id="storageBusy" class="muted" role="status"></p>
+            <h4 id="storageRetainedTitle">Video lists kept for removed sources</h4>
+            <p id="storageRetainedEmpty" class="muted"></p>
+            <fieldset id="storageRetainedControls" class="settings-controls" aria-labelledby="storageRetainedTitle" disabled>
+              <ul id="storageRetained" class="settings-source-list" role="list"></ul>
+            </fieldset>
+            <template id="storageRetainedRow">
+              <li>
+                <div><strong dir="auto"></strong><p class="muted"></p></div>
+                <button class="btn btn-danger" type="button" aria-haspopup="dialog">Discard list…</button>
+              </li>
+            </template>
+          </div>
         </section>
       </section>
     </div>

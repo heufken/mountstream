@@ -19,6 +19,12 @@
   const backupRefresh = $('catalogBackupsRefresh');
   const backupRestore = $('catalogRestore');
   const backupFeedback = $('catalogBackupFeedback');
+  const storageRefresh = $('storageRefresh');
+  const storageOpen = $('storageOpen');
+  const storageClean = $('storageClean');
+  const storageFeedback = $('storageFeedback');
+  const storageBusy = $('storageBusy');
+  const retainedControls = $('storageRetainedControls');
   const folderDialog = $('folderDialog');
   const folderPath = $('folderPath');
   const folderList = $('folderList');
@@ -43,6 +49,9 @@
   let reviews = [];
   let backupList;
   let loadingBackups = false;
+  let storage;
+  let loadingStorage = false;
+  let jobsRunning = false;
   let sourceRows = [];
   let sourceEdit = null;
   let remoteDiscovery;
@@ -308,13 +317,13 @@
 
   function updateActions() {
     const busy = saving || Boolean(loading);
-    updateBackupActions();
+    updateDataActions();
     reviewList.disabled = saving || scanBusy;
     setup.controls.disabled = busy;
     settings.controls.disabled = busy || !snapshot;
     $('settingsDone').disabled = saving;
     settingsButton.disabled = saving;
-    for (const id of ['setupRetry', 'setupReload', 'settingsRetry', 'settingsCancelSource']) $(id).disabled = busy;
+    for (const id of ['setupRetry', 'setupReload', 'settingsRetry', 'settingsCancelSource', 'settingsSourcePending']) $(id).disabled = busy;
     setup.form.querySelector('[type="submit"]').disabled = busy;
     for (const view of [setup, settings]) view.check.disabled = busy || Boolean(view.checkRequest);
     if (!snapshot) return;
@@ -772,7 +781,7 @@
     }
     settingsBody.scrollTop = 0;
     if (tab === tabs[0] && snapshot) discoverRemotes(settings);
-    if (tab.id === 'settingsDataTab') loadBackups();
+    if (tab.id === 'settingsDataTab') refreshData();
     updateActions();
   }
 
@@ -891,19 +900,150 @@
     }
   }
 
-  function updateBackupActions() {
+  function storageBlock() {
+    if (scanBusy || jobsRunning) return 'Archive is busy. Select Refresh when it finishes.';
+    if (!storage) return '';
+    if (latestRevision > storage.sourceRevision || libraryRevision > storage.libraryRevision) {
+      return 'The library changed. Refresh local storage before making changes.';
+    }
+    return storage.paused ? 'Archive can’t check which files are still in use. Cleanup is paused. Refresh to try again.' : '';
+  }
+
+  function updateDataActions() {
     const busy = loadingBackups || saving || !!loading;
     backupRefresh.disabled = busy;
     backupSelect.disabled = busy || !backupList?.backups.length;
     const reason = !snapshot || backupSelect.disabled ? ''
-      : !snapshot.saved.sources.length ? 'Add the original source before restoring its index.'
+      : !snapshot.saved.sources.length ? 'Add the original folder or remote before restoring its video list.'
       : scanBusy ? 'Wait for the scan to finish before restoring.'
       : latestRevision > backupList.sourceRevision || libraryRevision > backupList.libraryRevision
         ? 'The library changed. Refresh the backup list before restoring.' : '';
-    backupRestore.disabled = backupSelect.disabled || !snapshot || !!reason;
+    backupRestore.disabled = backupSelect.disabled || loadingStorage || !snapshot || !!reason;
     const hint = $('catalogBackupBusy');
     if (hint.textContent !== reason) hint.textContent = reason;
+
+    storageRefresh.disabled = storageOpen.disabled = loadingStorage || saving || !!loading;
+    const blocked = storageBlock();
+    if (storageBusy.textContent !== blocked) storageBusy.textContent = blocked;
+    retainedControls.disabled = busy || loadingStorage || !storage || !!blocked;
+    const eligible = storage?.eligible;
+    const empty = eligible && !eligible.thumbnails.files && !eligible.temporary.files;
+    storageClean.disabled = retainedControls.disabled || empty;
+    $('storageEmpty').hidden = !empty || !!blocked;
   }
+
+  function refreshData() {
+    return Promise.all([loadBackups(), loadStorage()]);
+  }
+
+  function formatBytes(size) {
+    if (size >= 1073741824) return `${(size / 1073741824).toFixed(1)} GB`;
+    if (size >= 1048576) return `${(size / 1048576).toFixed(1)} MB`;
+    return size >= 1024 ? `${Math.round(size / 1024)} KB` : `${size} B`;
+  }
+
+  function fileTotals({ files, bytes }) {
+    return `${count(files, 'file')} · ${count(bytes, 'byte')}` + (bytes >= 1024 ? ` (${formatBytes(bytes)})` : '');
+  }
+
+  function renderStorage(report) {
+    const { bytes, eligible, lastCleanup, retained } = report;
+    $('settingsStorageWarnings').textContent = report.warnings.join(' ');
+    let total = 0;
+    for (const cell of $('storageBreakdown').querySelectorAll('[data-size]')) {
+      const size = bytes[cell.dataset.size];
+      cell.textContent = formatBytes(size);
+      cell.title = count(size, 'byte');
+      total += size;
+    }
+    $('storageTotal').textContent = formatBytes(total);
+    $('storageTotal').title = count(total, 'byte');
+    $('storageLastCleanup').textContent = 'Last cleanup: ' + (lastCleanup === null ? 'None yet' : scanDate.format(lastCleanup));
+    $('storageThumbnails').textContent = 'Thumbnails for videos unlisted for at least 30 days: ' + fileTotals(eligible.thumbnails);
+    $('storageTemporary').textContent = 'Leftover temporary files at least 24 hours old: ' + fileTotals(eligible.temporary);
+
+    const template = $('storageRetainedRow').content.firstElementChild;
+    const empty = $('storageRetainedEmpty');
+    empty.hidden = retained.length > 0;
+    empty.textContent = report.paused ? 'Saved lists may be unavailable.' : 'No lists kept.';
+    $('storageRetained').replaceChildren(...retained.map(({ id, label, files, videos, scannedAt }) => {
+      const row = template.cloneNode(true);
+      const details = `${count(videos, 'video')} · ${count(files, 'file')}` +
+        (scannedAt ? ' · Last scanned ' + scanDate.format(scannedAt) : '');
+      row.querySelector('strong').textContent = label;
+      row.querySelector('p').textContent = details;
+      const discard = row.querySelector('button');
+      discard.setAttribute('aria-label', 'Discard list: ' + label);
+      discard.addEventListener('click', () => confirmDiscard(report, id, label, details));
+      return row;
+    }));
+  }
+
+  function confirmDiscard(report, sourceId, label, details) {
+    const { sourceRevision, libraryRevision } = report;
+    const text = `${label}\n${details}\n\nIf you add this source again, Archive will scan it from scratch. ` +
+      'Only the list will be removed. Your videos, favorites, tags and history won’t change.';
+    confirmChange('Discard this video list?', text, 'Discard list', () => changeData(storageFeedback, 'Discarding list…', async () => {
+      await json('/api/storage/discard', 'Could not discard this video list.', 'POST', { sourceId, sourceRevision, libraryRevision });
+      return { message: 'Video list discarded.' };
+    }, report));
+  }
+
+  storageClean.addEventListener('click', () => {
+    const report = storage;
+    const { thumbnails, temporary } = report.eligible;
+    const total = fileTotals({ files: thumbnails.files + temporary.files, bytes: thumbnails.bytes + temporary.bytes });
+    const text = `${$('storageThumbnails').textContent}\n${$('storageTemporary').textContent}\n\n` +
+      `Total: ${total}.\nOnly these files will be removed. Your videos, favorites, tags and history won’t change.`;
+    confirmChange('Clean up local storage?', text, 'Clean up', () => changeData(storageFeedback, 'Cleaning up…', async () => {
+      const removed = await json('/api/storage/clean', 'Could not clean up local storage.', 'POST', { token: report.token });
+      const failed = removed.failed ? ` Could not remove ${count(removed.failed, 'file')}.` : '';
+      return { message: `Removed ${fileTotals(removed)}.${failed}`, failed: removed.failed };
+    }, report));
+  });
+
+  async function loadStorage() {
+    if (loadingStorage) return;
+    loadingStorage = true;
+    storageFeedback.dataset.kind = '';
+    storageFeedback.textContent = 'Checking local storage…';
+    updateDataActions();
+    try {
+      storage = await json('/api/storage', 'Could not load local storage. Try Refresh.');
+      renderStorage(storage);
+      storageFeedback.textContent = '';
+    } catch (error) {
+      storage = null;
+      storageFeedback.dataset.kind = 'fail';
+      storageFeedback.textContent = error.message;
+    } finally {
+      $('storageDetails').hidden = !storage;
+      loadingStorage = false;
+      updateDataActions();
+    }
+  }
+
+  storageRefresh.addEventListener('click', async () => {
+    await loadStorage();
+    if (document.activeElement === document.body) storageRefresh.focus();
+  });
+  storageOpen.addEventListener('click', async () => {
+    loadingStorage = true;
+    updateDataActions();
+    storageFeedback.dataset.kind = '';
+    storageFeedback.textContent = 'Opening data folder…';
+    try {
+      await json('/api/storage/open', 'Could not open the data folder.', 'POST', {});
+      storageFeedback.textContent = 'Data folder opened.';
+    } catch (error) {
+      storageFeedback.dataset.kind = 'fail';
+      storageFeedback.textContent = error.message;
+    } finally {
+      loadingStorage = false;
+      updateDataActions();
+      if (document.activeElement === document.body) storageOpen.focus();
+    }
+  });
 
   async function loadBackups() {
     if (loadingBackups) return;
@@ -911,24 +1051,21 @@
     backupList = null;
     backupFeedback.textContent = '';
     backupSelect.replaceChildren(new Option('Loading backups…', ''));
-    updateBackupActions();
+    updateDataActions();
     try {
-      backupList = await json('/api/catalog/backups', 'Could not load index backups. Try Refresh.');
-      const reasons = { daily: 'Daily', remove: 'Before removing a source', prune: 'Before removing entries',
-        restore: 'Before restore', upgrade: 'Before upgrade' };
-      const options = backupList.backups.map(({ name, createdAt, reason, size }) => {
-        const bytes = size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB`
-          : size >= 1024 ? `${Math.round(size / 1024)} KB` : `${size} B`;
-        return new Option(`${new Date(createdAt).toLocaleString()} · ${reasons[reason]} · ${bytes}`, name);
-      });
-      backupSelect.replaceChildren(...(options.length ? options : [new Option('No index backups yet', '')]));
+      backupList = await json('/api/catalog/backups', 'Could not load video list backups. Select Refresh to try again.');
+      const reasons = { daily: 'Daily backup', remove: 'Before removing a source or list', prune: 'Before updating the list',
+        restore: 'Before restore', upgrade: 'Before upgrading the library' };
+      const options = backupList.backups.map(({ name, createdAt, reason, size }) =>
+        new Option(`${new Date(createdAt).toLocaleString()} · ${reasons[reason]} · ${formatBytes(size)}`, name));
+      backupSelect.replaceChildren(...(options.length ? options : [new Option('No video list backups yet', '')]));
     } catch (error) {
       backupSelect.replaceChildren(new Option('Backups unavailable', ''));
       backupFeedback.dataset.kind = 'fail';
       backupFeedback.textContent = error.message;
     } finally {
       loadingBackups = false;
-      updateBackupActions();
+      updateDataActions();
     }
   }
 
@@ -936,36 +1073,43 @@
   backupRestore.addEventListener('click', () => {
     const { sourceRevision, libraryRevision } = backupList;
     const { value: name, text } = backupSelect.selectedOptions[0];
-    confirmChange('Restore this index backup?', `${text}\n\nThis replaces only the indexes of current sources that match the backup. ` +
-      'Your video files, settings and curation will not change. Rescan after restoring to check for changes.',
-    'Restore index', () => restoreBackup({ name, sourceRevision, libraryRevision }));
+    confirmChange('Restore this video list?', `${text}\n\nArchive will replace the list for every source in both your library and this backup, even disabled sources. ` +
+      'Newer videos may disappear from the list until you rescan.\n\nYour files, favorites, tags, history and settings won’t change.',
+    'Restore list', () => changeData(backupFeedback, 'Restoring video list…', async () => {
+      const selection = { name, sourceRevision, libraryRevision };
+      const { restored } = await json('/api/catalog/restore', 'Could not restore this video list.', 'POST', selection);
+      return { message: `Restored the video list for ${count(restored, 'source')}. Choose Rescan in Library to check for changes.` };
+    }));
   });
 
-  async function restoreBackup(selection) {
-    if (saving || loading || scanBusy) {
-      backupFeedback.dataset.kind = 'warn';
-      backupFeedback.textContent = 'Archive is busy. Wait for it to finish, then refresh the backups.';
+  async function changeData(feedback, progress, submit, report) {
+    const blocked = report && (report !== storage ? 'Local storage changed. Check the latest details.' : storageBlock());
+    if (blocked || saving || loading || loadingStorage || loadingBackups || scanBusy) {
+      feedback.dataset.kind = 'warn';
+      feedback.textContent = blocked || 'Archive is busy. Wait for it to finish, then refresh.';
+      feedback.focus();
       return;
     }
     saving = true;
     $('curationActions').inert = settingsPanel.querySelector('[role="tablist"]').inert = true;
     clearNotice();
     updateActions();
-    backupFeedback.dataset.kind = '';
-    backupFeedback.textContent = 'Restoring index…';
+    feedback.dataset.kind = '';
+    feedback.textContent = progress;
     try {
-      const { restored } = await json('/api/catalog/restore', 'Could not restore this index backup.', 'POST', selection);
-      await loadBackups();
-      const status = `Restored ${count(restored, 'source index', 'source indexes')}. Choose Rescan in Library to check for changes.`;
-      backupFeedback.textContent = [status, backupFeedback.textContent].filter(Boolean).join(' ');
+      const { message, failed } = await submit();
+      await refreshData();
+      if (failed && !feedback.dataset.kind) feedback.dataset.kind = 'warn';
+      feedback.textContent = [message, feedback.textContent].filter(Boolean).join(' ');
     } catch (error) {
-      backupFeedback.dataset.kind = 'fail';
-      backupFeedback.textContent = error.message + (error.status === 409 ? ' Refresh the list before trying again.' : '');
+      if (error.status === 409) await refreshData();
+      feedback.dataset.kind = 'fail';
+      feedback.textContent = error.message + (error.status === 409 ? ' Check the latest details before trying again.' : '');
     } finally {
       saving = false;
       $('curationActions').inert = settingsPanel.querySelector('[role="tablist"]').inert = false;
       updateActions();
-      if (!$('settingsData').hidden && !$('privacyCover').open) backupFeedback.focus();
+      if (!$('settingsData').hidden && !$('privacyCover').open) feedback.focus();
       reconcileSources();
     }
   }
@@ -973,12 +1117,13 @@
   window.addEventListener('archive:status', ({ detail }) => {
     sourceStatuses = new Map(detail.sources.map((source) => [source.id, source]));
     scanBusy = ['starting', 'scanning', 'stopping'].includes(detail.scan.state);
+    jobsRunning = detail.busy?.length > 0;
     renderReviews(detail.sources);
     if (notice && (detail.sourceRevision !== latestRevision || detail.scan.state !== notice.state ||
       notice.state === 'review' && !reviews.length)) clearNotice();
     latestRevision = detail.sourceRevision;
     libraryRevision = detail.libraryRevision;
-    if (settingsPanel.open && !$('settingsData').hidden) updateBackupActions();
+    if (settingsPanel.open && !$('settingsData').hidden) updateDataActions();
     reconcileSources();
     if (settingsPanel.open && !loading) updateSourceStatuses();
   });

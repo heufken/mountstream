@@ -9,6 +9,7 @@
   const statusHealthDetail = $('statusHealthDetail');
   const statusAnnouncement = $('statusAnnouncement');
   const statusTint = $('statusTint');
+  const storageWarnings = document.querySelectorAll('.storage-warnings');
   const easeOut = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
   const logEl = $('log');
   const statusLog = $('statusLog');
@@ -278,6 +279,13 @@
         ? '-' : (s.unresolvedHash || 0) + ' hash / ' + (s.unresolvedMeta || 0) + ' meta / ' + (s.unresolvedThumb || 0) + ' thumb'],
     ];
   }
+
+  window.addEventListener('archive:status', ({ detail }) => {
+    const text = (detail.storageWarnings || []).join(' ');
+    for (const notice of storageWarnings) {
+      if (notice.textContent !== text) notice.textContent = text;
+    }
+  });
 
   function renderStatus(s) {
     if (s.privacy) privacy = Object.assign({}, privacy, s.privacy);

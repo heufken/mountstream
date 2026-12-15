@@ -452,7 +452,7 @@ async function handleCatalog(req, res, route) {
   if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed');
   const body = await readJsonBody(req);
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Invalid catalog request.');
-  if (!sources) throw httpError(409, 'No active catalog. Check Status before restoring a backup.');
+  if (!sources) throw httpError(409, 'The video list is unavailable. Check Status before restoring a backup.');
   if (settingsBusy || sources.running || sources.upgradeSource) {
     throw httpError(409, 'Wait for the current scan or settings change to finish before trying again.');
   }
@@ -473,11 +473,11 @@ async function handleCatalog(req, res, route) {
     try { restored = sources.restore(body.name); }
     catch (e) {
       if (e.statusCode) throw e;
-      if (e.code) throw httpError(500, 'Could not restore this catalog. Check disk space and permissions.');
+      if (e.code) throw httpError(500, 'Could not restore this video list. Check disk space and permissions.');
       throw httpError(400, e.message);
     }
     previews.cancel();
-    state.scan = { state: 'idle', phase: 'idle', detail: 'Catalog restored. Rescan to check for changes.' };
+    state.scan = { state: 'idle', phase: 'idle', detail: 'Video list restored. Rescan to check for changes.' };
     updateSourceStatus();
     return sendJson(res, 200, { restored });
   }
