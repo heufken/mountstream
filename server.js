@@ -38,6 +38,7 @@ let storage;
 let diskLow = false;
 let scanRevision = 0;
 const mediaReads = new Map();
+let playbackUntil = 0;
 
 const startedAt = Date.now();
 let lastSeen = Date.now();   // grace-period baseline: last moment a window was known to exist
@@ -176,7 +177,9 @@ function sendNeedLauncher(res) {
   res.end(body);
 }
 
-const MAX_BODY = 4 * 1024 * 1024;
+const MIB = 1024 * 1024;
+const MAX_BODY = 4 * MIB;
+const MAX_STATE_IMPORT = 32 * MIB;
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -184,28 +187,45 @@ function httpError(status, message) {
   return err;
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    let tooBig = false;
-    const chunks = [];
-    req.on('data', (chunk) => {
+    let text = '';
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    function fail(status, message) {
+      text = '';
+      req.off('data', read);
+      req.off('end', finish);
+      req.resume();
+      reject(httpError(status, message));
+    }
+    function tooLarge() {
+      fail(413, limit === MAX_STATE_IMPORT ? `Import accepts files up to ${limit / MIB} MiB.` : 'body too large');
+    }
+    function read(chunk) {
       size += chunk.length;
-      if (size > MAX_BODY) { tooBig = true; chunks.length = 0; return; }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (shuttingDown) return reject(httpError(503, 'Archive is shutting down'));
-      if (tooBig) return reject(httpError(413, 'body too large'));
-      if (!chunks.length) return resolve({});
+      if (size > limit) return tooLarge();
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        text += decoder.decode(chunk, { stream: true });
+      } catch (_) {
+        fail(400, 'invalid UTF-8');
+      }
+    }
+    function finish() {
+      if (shuttingDown) return reject(httpError(503, 'Archive is shutting down'));
+      if (!size) return resolve({});
+      try {
+        resolve(JSON.parse(text + decoder.decode()));
       } catch (_) {
         reject(httpError(400, 'invalid JSON'));
+      } finally {
+        text = '';
       }
-      return undefined;
-    });
+    }
     req.on('error', () => reject(httpError(400, 'read failed')));
+    if (Number(req.headers['content-length']) > limit) return tooLarge();
+    req.on('data', read);
+    req.on('end', finish);
   });
 }
 
@@ -214,19 +234,25 @@ async function handleState(req, res, p) {
   if (shuttingDown && method !== 'GET' && method !== 'HEAD') {
     return sendJson(res, 503, { error: 'Archive is shutting down' });
   }
-  if ((method === 'GET' || method === 'HEAD') && (p === '/api/state' || p === '/api/state/export') && store.status().readOnly) {
-    return sendJson(res, 503, { error: 'Archive couldn’t read your favorites, tags and history. Restore a backup, then restart Archive.' });
+  if ((method === 'GET' || method === 'HEAD') && (p === '/api/state' || p === '/api/state/export')) {
+    res.setHeader('X-Archive-Import-Limit', MAX_STATE_IMPORT);
+    if (store.status().readOnly) {
+      return sendJson(res, 503, { error: 'Archive couldn’t read your favorites, tags and history. Restore a backup, then restart Archive.' });
+    }
+    const body = JSON.stringify(store.get());
+    const bytes = Buffer.byteLength(body);
+    if (p === '/api/state/export') {
+      const day = new Date().toISOString().slice(0, 10);
+      // Never block an emergency download of unsaved edits.
+      const suffix = bytes > MAX_STATE_IMPORT ? '-manual-restore-only' : '';
+      res.setHeader('Content-Disposition', `attachment; filename="archive-state-${day}${suffix}.json"`);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': bytes });
+    return res.end(method === 'HEAD' ? undefined : body);
   }
-
-  if (p === '/api/state/export') {
-    if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
-    const day = new Date().toISOString().slice(0, 10);
-    res.setHeader('Content-Disposition', 'attachment; filename="archive-state-' + day + '.json"');
-    return sendJson(res, 200, store.get());
-  }
+  if (p === '/api/state/export') return sendText(res, 405, 'Method not allowed');
 
   if (p === '/api/state') {
-    if (method === 'GET' || method === 'HEAD') return sendJson(res, 200, store.get());
     if (method === 'PATCH') {
       const patch = await readJsonBody(req);
       if (patch && Object.hasOwn(patch, 'prefs')) throw httpError(400, 'Use Settings to save preferences.');
@@ -238,7 +264,7 @@ async function handleState(req, res, p) {
 
   if (p === '/api/state/import') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
-    store.replace(await readJsonBody(req));
+    store.replace(await readJsonBody(req, MAX_STATE_IMPORT));
     syncPreferences();
     return sendJson(res, 200, { ok: true });
   }
@@ -630,7 +656,11 @@ function servePreview(req, res, id) {
 function streamMedia(req, res, url, id, serve) {
   if (req.method === 'GET') {
     mediaReads.set(res, null);
-    res.once('close', () => mediaReads.delete(res));
+    res.once('close', () => {
+      mediaReads.delete(res);
+      // A seek can close one range or remux before opening the next.
+      playbackUntil = Date.now() + 500;
+    });
     previews.cancel();
   }
   return serve(req, res, url, id);
@@ -719,7 +749,7 @@ async function handleRequest(req, res) {
     if (req.headers['x-archive'] !== '1' || !auth.originOk(req, cfg.port)) {
       return sendJson(res, 403, { error: 'forbidden' });
     }
-    if (!p.startsWith('/api/state') && !p.startsWith('/api/settings') &&
+    if (!p.startsWith('/api/state') && !p.startsWith('/api/settings') && p !== '/api/rescan/folder' &&
         !p.startsWith('/api/catalog/') && !p.startsWith('/api/storage/')) req.resume();
   }
 
@@ -778,8 +808,19 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, lib);
   }
 
-  if (p === '/api/rescan') {
+  if (p === '/api/rescan' || p === '/api/rescan/folder') {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
+    let scope;
+    if (p === '/api/rescan/folder') {
+      if (url.searchParams.has('legacy')) return sendJson(res, 400, { error: 'Upgrade requires a full Rescan.' });
+      let body;
+      try { body = await readJsonBody(req, 64 * 1024); }
+      catch (e) { return sendJson(res, e.status, { error: e.message }); }
+      if (typeof body?.sourceId !== 'string' || typeof body.folder !== 'string') {
+        return sendJson(res, 400, { error: 'Select a library source and a folder.' });
+      }
+      scope = { sourceId: body.sourceId, folder: body.folder };
+    }
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
     if (applyingSources) return sendJson(res, 409, { error: 'Library sources are changing' });
     if (!sources?.hasEnabledSources) return sendJson(res, 409, { error: 'No enabled library sources' });
@@ -792,11 +833,15 @@ async function handleRequest(req, res) {
       return sendJson(res, 409, { error: legacyDecision === null
         ? 'Choose how to upgrade the previous catalog first.' : 'The previous catalog no longer needs an upgrade choice.' });
     }
+    try {
+      sources.startScan({ refresh: true, legacyDecision: legacyDecision ?? undefined, scope })
+        ?.catch((e) => log.error('Rescan failed', e));
+    } catch (e) {
+      if (!e.statusCode) throw e;
+      return sendJson(res, e.statusCode, { error: e.message });
+    }
     previews.cancel();
-    sendJson(res, 202, { ok: true, started: true });
-    sources.startScan({ refresh: true, legacyDecision: legacyDecision ?? undefined })
-      ?.catch((e) => log.error('Rescan failed', e));
-    return undefined;
+    return sendJson(res, 202, { ok: true, started: true });
   }
 
   if (p === '/api/scan/cancel') {
@@ -826,7 +871,12 @@ async function handleRequest(req, res) {
   if (previewJob) {
     if (method !== 'POST') return sendText(res, 405, 'Method not allowed');
     if (shuttingDown) return sendJson(res, 503, { error: 'Archive is shutting down' });
-    const ready = await previews.request(previewJob[1]);
+    if (res.destroyed) return undefined;
+    const controller = new AbortController();
+    const leave = () => controller.abort();
+    res.once('close', leave);
+    const ready = await previews.request(previewJob[1], controller.signal);
+    res.off('close', leave);
     if (!res.destroyed) res.writeHead(ready ? 204 : 409).end();
     return undefined;
   }
@@ -836,6 +886,12 @@ async function handleRequest(req, res) {
 
   const preview = /^\/preview\/([0-9a-f]{16})\.jpg$/.exec(p);
   if (preview) return servePreview(req, res, preview[1]);
+
+  const playback = /^\/api\/playback-failure\/([a-f0-9-]{36})$/.exec(p);
+  if (playback) {
+    if (method !== 'GET') return sendText(res, 405, 'Method not allowed');
+    return sendJson(res, 200, { failure: media.playbackFailure(playback[1]) });
+  }
 
   const mediaFile = /^\/media\/([0-9a-f]{16})$/.exec(p);
   if (mediaFile) return streamMedia(req, res, url, mediaFile[1], media.serve);
@@ -914,6 +970,7 @@ function updateSourceStatus() {
 
 const sourceHooks = {
   beginBusy, onStatus: updateSourceStatus,
+  playbackActive: () => mediaReads.size > 0 || Date.now() < playbackUntil,
   isStreaming(id) {
     for (const sourceId of mediaReads.values()) if (sourceId === id) return true;
     return false;
@@ -924,6 +981,9 @@ const sourceHooks = {
     state.scan = scan;
     broadcast('scan', scan);
     updateSourceStatus();
+  },
+  onBrowse() {
+    libraryRevision++;
   },
   onPublish(isIndexed) {
     libraryRevision++;
@@ -1030,7 +1090,7 @@ function main() {
     try { fs.writeFileSync(path.join(cfg.dataDir, 'server.pid'), String(process.pid)); }
     catch (e) { log.warn('Cannot write data\\server.pid: ' + e.message); }
     previews.init(cfg, getLibrary, {
-      shouldWait: () => applyingSources || sources?.running || mediaReads.size > 0,
+      shouldWait: () => shuttingDown || applyingSources || sources?.running || mediaReads.size > 0,
       previewSource: (file, id) => sources?.previewSource(file, id),
     });
     if (!fs.existsSync(path.join(cfg.publicDir, 'index.html'))) log.warn('public/index.html is missing');

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 
 const media = require('../lib/media');
 const previews = require('../lib/previews');
@@ -65,8 +66,10 @@ test('stale copies are skipped and unavailable media and previews ask for a resc
     writeHead(code) { status = code; },
     end(data) { body = JSON.parse(data); },
   };
-  await media.serve({ method: 'HEAD', headers: {} }, res, new URL('http://127.0.0.1/media/' + ID), ID);
+  const attempt = randomUUID();
+  await media.serve({ method: 'HEAD', headers: {} }, res, new URL('http://127.0.0.1/media/' + ID + '?attempt=' + attempt), ID);
   assert.equal(status, 404);
+  assert.equal(media.playbackFailure(attempt), null, 'a stale copy is not a temporary read failure');
   assert.match(body.error, /Rescan/);
   assert.equal(await previews.request(ID), false);
   assert.match(previews.status().detail, /Rescan/);

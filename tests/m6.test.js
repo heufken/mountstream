@@ -8,6 +8,9 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { EventEmitter, once } = require('node:events');
+const { PassThrough } = require('node:stream');
+const { randomUUID } = require('node:crypto');
 
 const media = require('../lib/media');
 
@@ -208,6 +211,36 @@ test('remuxArgs copies video and encodes audio to AAC', () => {
   assert.match(line, /-c:a aac/);
   assert.match(line, /-movflags frag_keyframe\+empty_moov\+default_base_moof/);
   assert.equal(args[args.length - 1], 'pipe:1');
+});
+
+test('remux never advertises a clean EOF when ffmpeg fails after output', { timeout: 3000 }, async (t) => {
+  const tmp = tempRoot();
+  t.after(tmp.cleanup);
+  fs.writeFileSync(path.join(tmp.dir, 'sample.ts'), 'source');
+  const video = videoFor(tmp.dir, 'sample.ts', 'ts');
+  const server = await httpServer((req, res, url) => media.remux(req, res, url, ID));
+  t.after(() => { media.stop(); return server.close(); });
+  media.init(tmp.cfg, () => ({ videos: { [ID]: video } }));
+  let child;
+  t.mock.method(cp, 'spawn', () => {
+    child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+    child.stdout.write('partial mp4');
+    return child;
+  });
+
+  for (const [reason, expected] of [['Unsupported codec', 'failed'], ['Input/output error', 'transient']]) {
+    const attempt = randomUUID();
+    const res = await fetch(`${server.base}/remux/${ID}?attempt=${attempt}`);
+    assert.equal(res.status, 200);
+    const body = res.arrayBuffer();
+    const ended = once(child.stdout, 'end');
+    child.stderr.end(reason);
+    child.stdout.end();
+    await ended;
+    child.emit('close', 1);
+    await assert.rejects(body, /terminated|aborted|network/i);
+    assert.equal(media.playbackFailure(attempt), expected);
+  }
 });
 
 test('remux streams fragmented MP4 from a .ts file', async (t) => {

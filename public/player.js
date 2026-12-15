@@ -60,7 +60,7 @@
   let remuxForced = false;
   let positionReady = false;
   let pendingStart = 0;
-  let requestedStart = 0;
+  let attempt = null;
   let lastVolume = 1;
   let noteTimer = null;
   let dragging = false;
@@ -395,7 +395,10 @@
     video.addEventListener('durationchange', syncDuration);
     video.addEventListener('timeupdate', () => {
       updateTime();
-      maybeSeen();
+      if (attempt && positionReady && !video.seeking && !video.error && !video.ended && video.readyState >= video.HAVE_CURRENT_DATA) {
+        attempt.position = absPos();
+        maybeSeen();
+      }
     });
     video.addEventListener('play', () => {
       if (video.paused) return;
@@ -403,12 +406,14 @@
         video.pause();
         return;
       }
+      if (attempt) attempt.autoplay = true;
       setButtonIcon(playBtn, 'pause', 'Pause');
       setMediaState('playing');
       startSaveTimer();
     });
     video.addEventListener('pause', () => {
       if (!video.paused) return; // stale pause queued by a source swap
+      if (attempt && !video.ended && !video.error) attempt.autoplay = false;
       setButtonIcon(playBtn, 'play', 'Play');
       setMediaState('paused');
       stopSaveTimer();
@@ -423,12 +428,11 @@
     video.addEventListener('loadeddata', readyToSave);
     video.addEventListener('canplay', readyToSave);
     video.addEventListener('error', () => {
-      if (!current || root.hidden) return;
-      const retryAt = positionReady ? absPos() : requestedStart;
-      positionReady = false;
-      showError(retryAt);
+      if (video.error) finishPlayback(false);
     });
-    video.addEventListener('ended', onEnded);
+    video.addEventListener('ended', () => {
+      if (video.ended) finishPlayback(true);
+    });
     video.addEventListener('enterpictureinpicture', () => {
       if (document.body.classList.contains('privacy-on')) {
         pauseForPrivacy();
@@ -554,7 +558,7 @@
   }
 
   function savePos(forceZero) {
-    if (!current || (!forceZero && (!positionReady || video.ended))) return;
+    if (!current || (!forceZero && (!positionReady || video.ended || video.error || attempt.checking))) return;
     const pos = forceZero ? 0 : Math.max(0, absPos());
     patchItem({ pos: Math.round(pos * 1000) / 1000 });
   }
@@ -636,9 +640,10 @@
     loadAt(resume, true, false);
   }
 
-  function loadAt(start, autoplay, forceRemux) {
+  function loadAt(start, autoplay, forceRemux, retried = false) {
     if (!current) return;
-    requestedStart = start;
+    const id = crypto.randomUUID();
+    attempt = { id, position: start, autoplay, retried, checking: false };
     positionReady = false;
     remuxForced = !!forceRemux;
     isRemux = remuxForced || extOf(current) !== 'mp4';
@@ -651,37 +656,42 @@
     if (msg.contains(document.activeElement)) root.focus();
     msg.hidden = true;
     errorAnnouncement.textContent = '';
-    setNote('Opening…');
+    setNote(retried ? 'Reconnecting…' : 'Opening…');
     video.pause();
     video.removeAttribute('src');
     video.load();
-    const query = copy ? 'copy=' + encodeURIComponent(copy) : '';
-    const src = isRemux
-      ? '/remux/' + current.id + '?start=' + baseOffset + (query ? '&' + query : '')
-      : '/media/' + current.id + (query ? '?' + query : '');
-    video.src = src;
+    const query = new URLSearchParams({ attempt: id });
+    if (copy) query.set('copy', copy);
+    if (isRemux) query.set('start', baseOffset);
+    video.src = (isRemux ? '/remux/' : '/media/') + current.id + '?' + query;
     video.load();
     updateTime(start);
     if (autoplay && !document.body.classList.contains('privacy-on')) {
       video.play().catch(() => {
-        if (video.error || !msg.hidden) return;
+        if (attempt?.id !== id || video.error || !msg.hidden) return;
         setButtonIcon(playBtn, 'play', 'Play');
         setNote('Press play to start.');
       });
     }
   }
 
-  function showError(retryAt) {
+  function showError(retryAt, interrupted = false) {
     stopSaveTimer();
     const paths = Array.isArray(current.paths) ? current.paths : [];
     const codec = [current.vcodec, current.acodec].filter(Boolean).join(' / ');
     const reason = (video.error && ERROR_TEXT[video.error.code]) || 'Playback failed.';
-    msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
+    msgText.textContent = interrupted ? 'Playback interrupted. Check the connection, then retry from ' + fmtTime(retryAt) + '.' :
+      reason + (codec ? ' Codec: ' + codec + '.' : '') +
       (paths.length > 1 && vlcAvailable ? ' Try another copy in VLC.' : '') +
       ' If the file moved or changed, close the player and run Rescan.';
     if (errorAnnouncement.textContent !== msgText.textContent) errorAnnouncement.textContent = msgText.textContent;
     if (msgActions.contains(document.activeElement)) root.focus();
     msgActions.textContent = '';
+    if (interrupted) {
+      const retry = button('Retry playback', 'Retry from the last playable position');
+      retry.addEventListener('click', () => loadAt(retryAt, true, remuxForced));
+      msgActions.append(retry);
+    }
     const vlcLabel = vlcAvailable ? 'Open in VLC' : 'Configure VLC';
     const vlc = button(vlcLabel, vlcLabel);
     vlc.addEventListener('click', openVlc);
@@ -698,9 +708,34 @@
     setNote('');
   }
 
-  function onEnded() {
-    savePos(true);
-    if (!document.body.classList.contains('privacy-on') && autoEl.checked && index < queue.length - 1) step(1, true);
+  async function finishPlayback(ended) {
+    const previous = attempt;
+    if (!previous || previous.checking) return;
+    previous.checking = true;
+    stopSaveTimer();
+    // A truncated remux can look like an ordinary end to the browser.
+    let failure;
+    try {
+      const res = await fetch('/api/playback-failure/' + previous.id, { signal: AbortSignal.timeout(3000) });
+      if (res.ok) failure = (await res.json()).failure;
+    } catch (_) { /* Never retry an unconfirmed failure or erase progress. */ }
+    if (previous !== attempt) return;
+    if (ended && !video.error && failure === null) {
+      previous.checking = false;
+      if (!video.ended) return;
+      savePos(true);
+      if (!document.body.classList.contains('privacy-on') && autoEl.checked && index < queue.length - 1) step(1, true);
+      return;
+    }
+    positionReady = false;
+    // The media element may have reset to zero since the last playable frame.
+    if (previous.position > 0 && previous.position !== item?.pos) patchItem({ pos: previous.position });
+    const interrupted = failure === 'transient' && video.error?.code !== 1;
+    if (interrupted && !previous.retried && !document.body.classList.contains('privacy-on')) {
+      loadAt(previous.position, previous.autoplay, remuxForced, true);
+    } else {
+      showError(previous.position, interrupted);
+    }
   }
 
   function step(delta, skipSave) {
@@ -715,7 +750,7 @@
   function seekTo(target) {
     if (!duration || !current) return;
     const clamped = Math.max(0, Math.min(Number(target) || 0, duration - 0.25));
-    if (isRemux) {
+    if (isRemux || attempt.checking || video.error) {
       loadAt(clamped, true, remuxForced);
     } else {
       try { video.currentTime = clamped; } catch (_) { /* ignore */ }
@@ -791,6 +826,7 @@
   }
 
   function restoreLibraryFocus() {
+    window.dispatchEvent(new CustomEvent('archive:restore-video', { detail: lastFocusId }));
     const target = lastFocus?.isConnected && lastFocus !== document.body ? lastFocus
       : document.querySelector('#grid > [data-id="' + CSS.escape(lastFocusId) + '"] .vplay-button');
     (target || document.getElementById('q')).focus({ preventScroll: true });
@@ -966,10 +1002,11 @@
       setMediaState('none');
     }
     current = null;
+    attempt = null;
     queue = [];
     copy = '';
-    restoreLibraryFocus();
     window.scrollTo(0, libraryScroll);
+    restoreLibraryFocus();
   }
 
   function pauseForPrivacy() {

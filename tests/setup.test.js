@@ -52,11 +52,12 @@ function archiveFixture(t, root, port) {
     assert.equal(signedIn.status, 302);
     cookie = signedIn.headers.get('set-cookie').split(';')[0];
   }
-  const request = (p, method = 'GET', data, extra) => fetch(base + p, {
+  const send = (p, method, body, extra) => fetch(base + p, {
     method, headers: { Cookie: cookie, 'X-Archive': '1', 'Content-Type': 'application/json', ...extra },
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body, duplex: 'half',
   });
-  return { base, launch, request, stop };
+  const request = (p, method = 'GET', data, extra) => send(p, method, JSON.stringify(data), extra);
+  return { base, launch, request, send, stop };
 }
 
 test('local setup checks, indexes and streams without rclone; settings persist separately', { skip: process.platform !== 'win32', timeout: 9000 }, async (t) => {
@@ -135,6 +136,44 @@ test('local setup checks, indexes and streams without rclone; settings persist s
   assert.equal(reopened.nextLaunchRequired, false);
   assert.equal(reopened.prefs.hoverScrub, true);
   assert.equal(reopened.prefs.autoplayNext, false);
+});
+
+test('folder scans accept only an indexed folder and never pick up changes in a sibling', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-folder-scan-'));
+  const port = await freePort();
+  const { launch, request } = archiveFixture(t, root, port);
+  const sourceRoot = path.join(root, 'media');
+  const folder = 'Spring & 夏';
+  fs.mkdirSync(path.join(sourceRoot, folder), { recursive: true });
+  fs.writeFileSync(path.join(sourceRoot, folder, 'one.mp4'), 'sample');
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
+    sourceMode: 'local', sourceRoot, port, rcPort: port === 47832 ? 47833 : 47832,
+    ffmpegPath: 'missing-ffmpeg', ffprobePath: 'missing-ffprobe', scanRetryDelayMs: 0,
+  }));
+  await launch();
+  const status = async () => (await request('/api/status')).json();
+  await until(async () => (await status()).scan.state === 'done');
+  const { libraryRevision, sources: [source] } = await status();
+  const scope = { sourceId: source.id, folder };
+  const url = '/api/rescan/folder';
+  fs.writeFileSync(path.join(sourceRoot, 'ignored.mp4'), 'sibling');
+  fs.copyFileSync(path.join(sourceRoot, folder, 'one.mp4'), path.join(sourceRoot, folder, 'two.mp4'));
+  assert.equal((await request(url, 'GET')).status, 405);
+  assert.equal((await request(url, 'POST', scope, { 'X-Archive': '' })).status, 403);
+  for (const data of [null, {}, { ...scope, folder: '..' }, { ...scope, sourceId: 'missing' }]) {
+    assert.equal((await request(url, 'POST', data)).status, 400);
+  }
+  assert.equal((await request(url + '?legacy=rebuild', 'POST', scope)).status, 400);
+  assert.equal((await status()).libraryRevision, libraryRevision);
+  assert.equal((await request(url, 'POST', scope)).status, 202);
+  // Identified copies can advance the visible revision before the scan commits.
+  await until(async () => (await status()).scan.state === 'done');
+  const result = await status();
+  assert.ok(result.libraryRevision > libraryRevision);
+  assert.equal(result.scan.scoped, true);
+  assert.equal(result.scan.addedFiles, 1);
+  const { videos } = await (await request('/api/library')).json();
+  assert.deepEqual(videos.map((v) => v.paths.map((p) => p.rel)), [[folder + '\\one.mp4', folder + '\\two.mp4']]);
 });
 
 test('older catalog waits for an explicit upgrade choice before publishing', { skip: process.platform !== 'win32', timeout: 9000 }, async (t) => {
@@ -577,6 +616,98 @@ test('unreadable catalog rejects a live source change without committing or disc
   fs.writeFileSync(catalog, working);
   assert.equal((await remove()).status, 200);
   assert.equal((await (await request('/api/status')).json()).configured, false);
+});
+
+async function curationFixture(t, minBytes = 0) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-state-import-'));
+  const port = await freePort();
+  const server = archiveFixture(t, root, port);
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
+    port, rcPort: port === 47832 ? 47833 : 47832, sourceMode: '',
+  }));
+  const data = path.join(root, 'data');
+  fs.mkdirSync(data);
+  const file = path.join(data, 'state.json');
+  // Write repeated records directly so the fixture doesn't retain a second full export.
+  const tags = Array.from({ length: 100 }, (_, i) => String(i).padStart(2, '0') + '界'.repeat(78));
+  const item = JSON.stringify({ fav: true, tags, pos: 12.345 });
+  const count = Math.floor(minBytes / (Buffer.byteLength(item) + 20)) + 1;
+  const fd = fs.openSync(file, 'w');
+  try {
+    fs.writeSync(fd, '{"version":1,"items":{');
+    for (let i = 0; i < count; i++) {
+      fs.writeSync(fd, (i ? ',' : '') + `"${i.toString(16).padStart(16, '0')}":${item}`);
+    }
+    fs.writeSync(fd, '},"savedSearches":[{"name":"Films","q":"films"}],"prefs":{"view":"list"}}');
+  } finally {
+    fs.closeSync(fd);
+  }
+  await server.launch();
+  return { ...server, file, backups: path.join(data, 'backups') };
+}
+
+test('HTTP state export above 4 MiB restores unchanged, but regular patches stay bounded', async (t) => {
+  const { request, send, file } = await curationFixture(t, 4 * 1024 * 1024);
+  const exported = await request('/api/state/export');
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-disposition'), /archive-state-\d{4}-\d\d-\d\d\.json/);
+  const bytes = Buffer.from(await exported.arrayBuffer());
+  assert.ok(bytes.length > 4 * 1024 * 1024);
+  assert.ok(bytes.equals(fs.readFileSync(file)));
+  assert.equal((await send('/api/state', 'PATCH', bytes)).status, 413);
+
+  assert.equal((await request('/api/state/import', 'POST', { items: {} })).status, 200);
+  assert.deepEqual((await (await request('/api/state')).json()).items, {});
+  assert.equal((await send('/api/state/import', 'POST', bytes)).status, 200);
+  const restored = await request('/api/state');
+  assert.ok(bytes.equals(Buffer.from(await restored.arrayBuffer())));
+  await until(async () => !(await (await request('/api/status')).json()).state.dirty);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), JSON.parse(bytes));
+});
+
+test('oversized exports remain downloadable for manual recovery; chunked imports enforce the byte limit', async (t) => {
+  const limit = 32 * 1024 * 1024;
+  const { request, send, backups } = await curationFixture(t, limit);
+  const exported = await request('/api/state/export');
+  assert.equal(exported.status, 200);
+  assert.equal(Number(exported.headers.get('x-archive-import-limit')), limit);
+  assert.ok(Number(exported.headers.get('content-length')) > limit);
+  assert.match(exported.headers.get('content-disposition'), /manual-restore-only/);
+  // Change the live state before sending the original download back without a Content-Length.
+  assert.equal((await request('/api/state/items', 'DELETE')).status, 200);
+  const items = { '0123456789abcdef': { fav: true, pos: 42 } };
+  assert.equal((await request('/api/state', 'PATCH', { items })).status, 200);
+  const rejected = await send('/api/state/import', 'POST', exported.body);
+  assert.equal(rejected.status, 413);
+  assert.match((await rejected.json()).error, /32 MiB/);
+  assert.deepEqual((await (await request('/api/state')).json()).items, items);
+  assert.equal(fs.readdirSync(backups).some((name) => name.startsWith('state-import-')), false);
+});
+
+test('malformed imports and a failed backup preserve current and pending edits over HTTP', async (t) => {
+  const { request, send, file, backups } = await curationFixture(t);
+  const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const pending = { hidden: true, pos: 37 };
+  const id = '0123456789abcdef';
+  const patch = () => request('/api/state/' + id, 'PATCH', pending);
+  assert.equal((await patch()).status, 200);
+  before.items[id] = pending;
+  for (const invalid of ['{"items":', '{"items":{"0123456789abcdef":{"tags":[123]}}}',
+    Buffer.concat([Buffer.from('{"items":{},"note":"'), Buffer.of(0xff), Buffer.from('"}')])]) {
+    assert.equal((await send('/api/state/import', 'POST', invalid)).status, 400);
+    assert.deepEqual(await (await request('/api/state')).json(), before);
+  }
+  assert.equal(fs.readdirSync(backups).some((name) => name.startsWith('state-import-')), false);
+  fs.renameSync(backups, backups + '-saved');
+  fs.writeFileSync(backups, 'not a directory');
+  pending.pos = 42;
+  assert.equal((await patch()).status, 200);
+  const failed = await request('/api/state/import', 'POST', { items: {} });
+  assert.equal(failed.status, 500);
+  assert.match((await failed.json()).error, /Cannot back up state before import/);
+  assert.deepEqual(await (await request('/api/state/export')).json(), before);
+  await until(async () => !(await (await request('/api/status')).json()).state.dirty);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), before);
 });
 
 test('unreadable curation is unavailable, not an empty state or backup', { timeout: 9000 }, async (t) => {

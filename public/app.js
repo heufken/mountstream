@@ -15,6 +15,7 @@
   const statusLog = $('statusLog');
   const overlay = $('overlay');
   const rescanBtn = $('btnRescan');
+  const scanFolderBtn = $('btnScanFolder');
   const scanContent = $('scanContent');
   const scanIcon = scanContent.querySelector('use');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -186,6 +187,7 @@
     const starting = !stopped && (scan.state === 'starting' || (!busy && scanRequest === 'start'));
     const choiceRequired = !!catalogUpgrade && !busy;
     const choiceDisabled = stopped || busy || !!scanRequest;
+    scanFolderBtn.disabled = choiceDisabled || choiceRequired || !!scanUnavailable;
     for (const button of catalogChoiceButtons) {
       if (choiceDisabled) button.setAttribute('aria-disabled', 'true');
       else button.removeAttribute('aria-disabled');
@@ -375,7 +377,11 @@
     const name = sourceLabel?.split(/[\\/]/).filter(Boolean).pop();
     const count = addedFiles.toLocaleString() + (addedFiles === 1 ? ' new file' : ' new files');
     let message;
-    if (state === 'done') {
+    if (result.scoped && state === 'done') {
+      message = 'Folder checked. ' + count + '.';
+    } else if (result.scoped && (state === 'error' || state === 'stalled')) {
+      message = 'Folder scan incomplete. Previous list kept. Use Rescan to check the full source.';
+    } else if (state === 'done') {
       if (!addedFiles && (!firstScan || result.filesFound)) return;
       message = (addedFiles ? count : 'No videos found') + (name ? ' in ' + name : '') + '.';
     } else if (state === 'review') {
@@ -466,8 +472,14 @@
   catalogReuseBtn.addEventListener('click', () => applyCatalogUpgrade('reuse', catalogReuseBtn));
   catalogRebuildBtn.addEventListener('click', () => applyCatalogUpgrade('rebuild', catalogRebuildBtn));
 
-  rescanBtn.addEventListener('click', async () => {
-    if (rescanBtn.hasAttribute('aria-disabled')) return;
+  rescanBtn.addEventListener('click', () => requestScan());
+  scanFolderBtn.addEventListener('click', () => {
+    const { sourceId, folder } = scanFolderBtn.dataset;
+    requestScan({ sourceId, folder });
+  });
+
+  async function requestScan(scope) {
+    if (rescanBtn.disabled || rescanBtn.hasAttribute('aria-disabled') || (scope && scanning())) return;
     const stop = scanning();
     scanRequest = stop ? 'stop' : 'start';
     scanRequestError = '';
@@ -477,10 +489,16 @@
     syncScanButton(!stop);
     let failed;
     try {
-      const r = await fetch(stop ? '/api/scan/cancel' : '/api/rescan', {
-        method: 'POST', headers: { 'X-Archive': '1' },
+      const r = await fetch(stop ? '/api/scan/cancel' : scope ? '/api/rescan/folder' : '/api/rescan', {
+        method: 'POST', headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify(scope),
       });
-      failed = !r.ok && r.status !== 409;
+      failed = !r.ok && (!!scope || r.status !== 409);
+      if (scope && failed) {
+        const data = await r.json().catch(() => null);
+        const message = data?.error || 'Cannot scan this folder. Use Rescan instead.';
+        window.dispatchEvent(new CustomEvent('archive:notice', { detail: { kind: 'warn', message } }));
+      }
     } catch (_) {
       failed = true;
     } finally {
@@ -492,7 +510,7 @@
       scanRequest = '';
       syncScanButton();
     }
-  });
+  }
 
   const statusPanel = $('statusPanel');
 

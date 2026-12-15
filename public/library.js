@@ -26,7 +26,8 @@
   const qInput = $('q');
   const sortEl = $('sort');
   const pathBtn = $('btnPath');
-  const sentinel = $('sentinel');
+  const folderScan = $('folderScan');
+  const scanFolderBtn = $('btnScanFolder');
   const bulkBar = $('bulkBar');
   const bulkActionsBtn = $('btnBulkActions');
   const bulkControls = $('bulkControls');
@@ -92,13 +93,13 @@
   const SORTS = new Set(['path', 'location', 'newest', 'oldest', 'largest', 'smallest', 'longest', 'shortest', 'recent', 'shuffle']);
   const COLLECTIONS = new Set(['continue', 'favorite']);
   const ACTION_ICONS = { fav: 'star', seen: 'seen', hide: 'eye-off', tags: 'tag', copies: 'copies' };
-  const CHUNK = 120;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
   const items = Object.create(null);
   const tagLabels = new Map();
   let locationLabels = new Map();
   let locationNames = new Map();
+  let sourceStatus = [];
   const selectedIds = new Set();
   let undoHiddenIds = [];
   let bulkNoticeMotion;
@@ -107,11 +108,15 @@
   let removedSavedView = null;
   let savedViewsBusy = false;
   let curationAvailable = false;
+  let importLimit = 0;
   let curationViewBlocked = false;
   let tagTarget = null;
   let videos = [];
+  const videosById = new Map();
+  let pathOrder = null;
   let visible = [];
   let queryMatches = [];
+  let activeGroups = [];
   let parsed = { terms: [] };
   let q = '';
   let sort = 'path';
@@ -123,7 +128,7 @@
   let seed = randomSeed();
   let selected = emptySelected();
   const expanded = Object.create(null);
-  let renderPos = 0;
+  let viewport = null;
   let debounce = null;
   let libraryReady = false;
   let libraryLoading = false;
@@ -197,7 +202,16 @@
     video._source = String(video.source || 'Other');
     video._series = video.series == null ? '' : String(video.series);
     video._year = video.year == null ? '' : String(video.year);
-    return video;
+  }
+
+  function setVideos(next) {
+    videos = next;
+    videosById.clear();
+    pathOrder = null;
+    for (const video of videos) {
+      prepare(video);
+      videosById.set(video.id, video);
+    }
   }
 
   function valueOf(video, key) {
@@ -212,10 +226,9 @@
 
   function passesFacets(video, skipKey) {
     if (skipKey !== 'location' && skipKey !== 'folder' && !video._preferred) return false;
-    for (const group of VIDEO_GROUPS) {
+    for (const group of activeGroups) {
       if (group.key === skipKey) continue;
       const set = selected[group.key];
-      if (!set.size) continue;
       if (group.key === 'tag') {
         if (!items[video.id]?.tags?.some((tag) => set.has(tag.toLowerCase()))) return false;
       } else if (!set.has(valueOf(video, group.key))) return false;
@@ -316,6 +329,7 @@
   function resetScrub() {
     if (!scrub) return;
     clearTimeout(scrub.timer);
+    scrub.controller?.abort();
     scrub.thumb.classList.remove('scrubbing');
     scrub.strip?.remove();
     scrub.cue?.remove();
@@ -369,13 +383,16 @@
           run.cue = cue;
           run.thumb.append(cue);
         }, 300);
+        run.controller = new AbortController();
         try {
           const res = await fetch('/api/previews/' + run.id, {
             method: 'POST',
+            signal: run.controller.signal,
             headers: { 'X-Archive': '1' },
           });
           if (res.ok) loadScrub(run, false);
         } catch (_) { /* keep the thumbnail */ } finally {
+          run.controller = null;
           clearTimeout(run.timer);
           run.cue?.remove();
         }
@@ -448,6 +465,20 @@
     return title;
   }
 
+  function renderTitle(title, video) {
+    title.replaceChildren();
+    for (const part of S.segments(video.name || '', S.highlightRanges(video, parsed))) {
+      if (part.mark) {
+        const mark = document.createElement('mark');
+        mark.textContent = part.text;
+        title.append(mark);
+      } else {
+        title.append(document.createTextNode(part.text));
+      }
+    }
+    if (view === 'list') flags(title, curationAvailable && items[video.id] || {});
+  }
+
   function listRow(video) {
     const item = curationAvailable && items[video.id] || {};
     const paths = Array.isArray(video.paths) ? video.paths : [];
@@ -488,16 +519,7 @@
     nameWrap.className = 'vrow-name';
     const title = document.createElement('div');
     title.className = 'vrow-title';
-    for (const part of S.segments(video.name || '', S.highlightRanges(video, parsed))) {
-      if (part.mark) {
-        const mark = document.createElement('mark');
-        mark.textContent = part.text;
-        title.append(mark);
-      } else {
-        title.append(document.createTextNode(part.text));
-      }
-    }
-    flags(title, item);
+    renderTitle(title, video);
     const sub = document.createElement('div');
     sub.className = 'vrow-sub';
     const bits = [folderLabel(video), video._source !== 'Other' ? video._source : '', video._series].filter(Boolean);
@@ -566,8 +588,12 @@
     apply({ push: true });
   }
 
-  function itemEl(video) {
-    return view === 'list' ? listRow(video) : card(video);
+  function itemEl(index) {
+    const video = visible[index];
+    const el = view === 'list' ? listRow(video) : card(video);
+    el.setAttribute('aria-posinset', index + 1);
+    el.setAttribute('aria-setsize', visible.length);
+    return el;
   }
 
   function card(video) {
@@ -613,15 +639,7 @@
 
     const name = document.createElement('div');
     name.className = 'vname';
-    for (const part of S.segments(video.name || '', S.highlightRanges(video, parsed))) {
-      if (part.mark) {
-        const mark = document.createElement('mark');
-        mark.textContent = part.text;
-        name.append(mark);
-      } else {
-        name.append(document.createTextNode(part.text));
-      }
-    }
+    renderTitle(name, video);
 
     const line1 = document.createElement('div');
     line1.className = 'vline';
@@ -672,11 +690,6 @@
     thumb.append(pick, more, acts);
     el.append(thumb, body);
     return el;
-  }
-
-  function videoById(id) {
-    for (const video of videos) if (video.id === id) return video;
-    return null;
   }
 
   function localPatch(id, patch) {
@@ -753,13 +766,9 @@
   }
 
   function refreshCards(ids) {
-    const map = new Map();
-    for (const video of videos) map.set(video.id, video);
     const focus = document.activeElement;
-    for (const id of ids) {
-      const el = grid.querySelector('.vcard[data-id="' + id + '"], .vrow[data-id="' + id + '"]');
-      const video = map.get(id);
-      if (el && video) el.replaceWith(itemEl(video));
+    for (const el of grid.querySelectorAll('article')) {
+      if (ids.has(el.dataset.id)) el.replaceWith(itemEl(Number(el.getAttribute('aria-posinset')) - 1));
     }
     restoreCardFocus(focus);
     updateBulkBar();
@@ -794,12 +803,12 @@
   }
 
   function applyCurationPatches(patches) {
-    const cards = [];
+    const cards = new Set();
     let rebuild = false;
     let countChanged = false;
     let tagsChanged = false;
     for (const [id, patch] of Object.entries(patches)) {
-      const video = 'pos' in patch ? videoById(id) : null;
+      const video = 'pos' in patch ? videosById.get(id) : null;
       const couldResume = video && canResume(video);
       const hadItem = !!items[id];
       localPatch(id, patch);
@@ -810,14 +819,14 @@
         if (thumb) syncProgress(thumb, video);
       }
       if (collection === 'continue' && video && couldResume !== canResume(video)) rebuild = true;
-      if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.push(id);
+      if ('fav' in patch || 'seen' in patch || 'hidden' in patch || 'tags' in patch) cards.add(id);
       tagsChanged ||= 'tags' in patch;
     }
     if (tagsChanged) refreshTags();
     if (rebuild) apply({ write: false, keepDepth: true });
-    else if (cards.length) refreshCards(cards);
-    if (cards.length || countChanged) updateCurationInfo();
-    if (tagsChanged && !rebuild && !facets.hidden) renderFacets();
+    else if (cards.size) refreshCards(cards);
+    if (cards.size || countChanged) updateCurationInfo();
+    if (tagsChanged && !rebuild && !facets.hidden) renderFacets('tag');
   }
 
   async function savePatches(patches, optimistic = true) {
@@ -938,6 +947,12 @@
     syncSavedViewActions();
   }
 
+  function showImportLimit(bytes) {
+    const note = `Import accepts files up to ${importLimit / (1024 * 1024)} MiB. Larger exports require manual recovery.`;
+    $('importLimit').textContent = bytes > importLimit ? 'Your saved activity exceeds the import limit. ' + note : note;
+    $('quitImportLimit').textContent = note;
+  }
+
   async function loadState() {
     let failure = '';
     try {
@@ -946,6 +961,8 @@
         failure = (await res.json().catch(() => null))?.error || '';
         throw new Error('HTTP ' + res.status);
       }
+      importLimit = Number(res.headers.get('X-Archive-Import-Limit'));
+      showImportLimit(Number(res.headers.get('Content-Length')));
       const data = await res.json();
       if (!data?.items || Array.isArray(data.items) || typeof data.items !== 'object' ||
           !Array.isArray(data.savedSearches)) throw new Error('Invalid curation response');
@@ -993,7 +1010,7 @@
 
   function openTagDialog(id) {
     tagTarget = id;
-    const video = videoById(id);
+    const video = videosById.get(id);
     tagTitle.textContent = video ? video.name : 'Tags';
     tagChoice.selectedIndex = 0;
     tagInput.value = '';
@@ -1046,14 +1063,14 @@
 
   function playFromLibrary(id) {
     if (P.get().player === 'vlc') {
-      const copy = videoById(id).preferredCopy;
+      const copy = videosById.get(id).preferredCopy;
       return copyAction('/api/vlc/' + id + (copy ? '?copy=' + encodeURIComponent(copy) : ''), resultInfo);
     }
     return window.ArchivePlayer.open(id, visible);
   }
 
   function openCopiesDialog(id) {
-    const video = videoById(id);
+    const video = videosById.get(id);
     if (!video) return;
     const paths = Array.isArray(video.paths) ? video.paths : [];
     copiesDialog.dataset.id = id;
@@ -1162,24 +1179,98 @@
     }
   }
 
-  function appendChunk(limit = renderPos + CHUNK) {
-    if (renderPos >= visible.length) {
-      sentinel.hidden = true;
-      return;
+  function mountRows(row) {
+    const v = viewport;
+    const first = Math.max(0, Math.min(row - v.buffer, v.rows - v.capacity));
+    const start = first * v.columns;
+    const last = Math.min(first + v.capacity, row + v.capacity - v.buffer);
+    const end = Math.min(visible.length, last * v.columns);
+    if (start === v.start && end === v.end) return;
+
+    // Leave overlapping nodes in place, including their focus and decoded images.
+    const focus = document.activeElement;
+    const keyboard = grid.contains(focus) && focus.matches(':focus-visible');
+    const firstItem = () => v.head ? v.head.nextElementSibling : grid.firstElementChild;
+    while (v.start < v.end && v.start < start) {
+      firstItem().remove();
+      v.start++;
     }
-    const end = Math.min(visible.length, limit);
+    while (v.end > v.start && v.end > end) {
+      grid.lastElementChild.remove();
+      v.end--;
+    }
+    if (v.start === v.end) v.start = v.end = start;
     const frag = document.createDocumentFragment();
-    for (let i = renderPos; i < end; i++) frag.append(itemEl(visible[i]));
+    for (let i = start; i < v.start; i++) frag.append(itemEl(i));
+    if (frag.childElementCount) grid.insertBefore(frag, firstItem());
+    for (let i = v.end; i < end; i++) frag.append(itemEl(i));
     grid.append(frag);
-    renderPos = end;
-    sentinel.hidden = renderPos >= visible.length;
-    if (!sentinel.hidden) requestAnimationFrame(maybeMore);
+    v.start = start;
+    v.end = end;
+    if (v.head) v.head.style.marginBottom = first * v.pitch + 'px';
+    else grid.style.paddingTop = first * v.pitch + 'px';
+    grid.style.paddingBottom = Math.max(0, v.rows - last) * v.pitch + 'px';
+    if (openCardActions && !openCardActions.isConnected) closeCardActions();
+    if (keyboard && !focus.isConnected) rowElement(row)?.querySelector('.vplay-button').focus({ preventScroll: true });
   }
 
-  function maybeMore() {
-    if (sentinel.hidden) return;
-    if (sentinel.getBoundingClientRect().top < window.innerHeight + 600) appendChunk();
+  function rowElement(row) {
+    const v = viewport;
+    return grid.children[row * v.columns - v.start + (v.head ? 1 : 0)];
   }
+
+  function updateWindow() {
+    const v = viewport;
+    if (!v || !grid.clientWidth) return;
+    if (v.width !== grid.clientWidth || v.height !== innerHeight) {
+      renderGrid(true);
+      return;
+    }
+    const edge = (innerWidth > 900 ? (bulkBar.hidden ? libraryBar : bulkBar) : topBar).getBoundingClientRect().bottom;
+    const start = v.start / v.columns;
+    const first = rowElement(start).getBoundingClientRect();
+    const origin = first.top - start * v.pitch;
+    let row = start;
+    let y = first.top;
+    // Only skipped rows are estimates. Titles and tags can make any mounted row taller.
+    if (y <= edge && grid.lastElementChild.getBoundingClientRect().bottom > edge) {
+      while ((row + 1) * v.columns < v.end) {
+        const next = rowElement(row + 1).getBoundingClientRect().top;
+        if (next > edge) break;
+        row++;
+        y = next;
+      }
+    } else {
+      row = Math.max(0, Math.min(v.rows - 1, Math.floor((edge - origin) / v.pitch)));
+      y = origin + row * v.pitch;
+    }
+    const bottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    mountRows(bottom ? v.rows - 1 : row);
+    if (start !== v.start / v.columns) {
+      if (bottom) window.scrollTo(0, document.documentElement.scrollHeight);
+      else {
+        const shift = rowElement(row).getBoundingClientRect().top - y;
+        if (Math.abs(shift) >= 0.5) window.scrollBy(0, shift);
+      }
+    }
+    v.anchor = row * v.columns;
+    v.y = y;
+  }
+
+  window.addEventListener('archive:restore-video', ({ detail: id }) => {
+    if (!viewport) return;
+    let target = grid.querySelector(`article[data-id="${CSS.escape(id)}"]`);
+    if (!target) {
+      const index = visible.findIndex((video) => video.id === id);
+      if (index < 0) return;
+      mountRows(Math.floor(index / viewport.columns));
+      target = grid.querySelector(`article[data-id="${CSS.escape(id)}"]`);
+    }
+    const rect = target.getBoundingClientRect();
+    if (rect.bottom <= libraryBar.getBoundingClientRect().bottom || rect.top >= innerHeight) {
+      target.scrollIntoView({ block: 'center' });
+    }
+  });
 
   function sourceAvailable() {
     if (catalogAvailable) return true;
@@ -1201,28 +1292,58 @@
     }
   }
 
+  // A longer query often changes only the highlights in the mounted window.
+  function refreshTitles(list) {
+    if (!viewport || viewport.start || scrollY || visible.length !== list.length) return false;
+    for (let i = 0; i < viewport.end; i++) if (visible[i] !== list[i]) return false;
+    const titles = grid.querySelectorAll('.vname, .vrow-title');
+    for (let i = 0; i < titles.length; i++) renderTitle(titles[i], list[i]);
+    return true;
+  }
+
   function renderGrid(keepDepth) {
     const focused = document.activeElement;
-    const depth = keepDepth ? Math.max(renderPos, CHUNK) : CHUNK;
+    const previous = keepDepth && viewport;
+    const atTop = !scrollY;
+    viewport = null;
     closeCardActions();
     resetScrub();
-    grid.textContent = '';
+    grid.replaceChildren();
+    grid.style.paddingTop = grid.style.paddingBottom = '';
     grid.className = view === 'list' ? 'grid list' : 'grid';
     applyDensity();
-    renderPos = 0;
-    if (grid.hidden) {
-      sentinel.hidden = true;
-      return;
-    }
-    if (view === 'list' && !curationViewBlocked) grid.append(listHead());
+    if (grid.hidden) return;
+    const head = view === 'list' && !curationViewBlocked ? listHead() : null;
+    if (head) grid.append(head);
     if (curationViewBlocked || !visible.length) {
       grid.append(emptyResults());
-      sentinel.hidden = true;
       restoreCardFocus(focused);
       return;
     }
-    appendChunk(depth);
+
+    const width = grid.clientWidth;
+    if (!width) return;
+    const style = getComputedStyle(grid);
+    const columns = head ? 1 : style.gridTemplateColumns.split(' ').length;
+    const rows = Math.ceil(visible.length / columns);
+    const row = previous ? Math.min(rows - 1, Math.floor(previous.anchor / columns)) : 0;
+    const start = row * columns;
+    const sample = itemEl(start);
+    grid.append(sample);
+    const rect = sample.getBoundingClientRect();
+    const pitch = head ? rect.height : sample.querySelector('.vthumb').getBoundingClientRect().height +
+      parseFloat(style.rowGap) + 75;
+    const buffer = head ? 6 : 2;
+    viewport = {
+      columns, rows, pitch, buffer, head, width, height: innerHeight,
+      capacity: Math.ceil(innerHeight / pitch) + 2 * buffer + 1,
+      start, end: start + 1, anchor: start, y: rect.top,
+    };
+    mountRows(row);
+    if (!atTop && previous) window.scrollBy(0, sample.getBoundingClientRect().top - previous.y);
+    else if (!atTop) window.scrollTo(0, 0);
     restoreCardFocus(focused);
+    if (!atTop) updateWindow();
   }
 
   function displayValue(group, value) {
@@ -1295,8 +1416,28 @@
     }
   }
 
+  function syncFolderScan() {
+    const folder = selected.folder.values().next().value;
+    folderScan.hidden = selected.folder.size !== 1 || folder === '(root)' || libraryRevision < 0;
+    if (folderScan.hidden) return;
+    const choices = selected.location.size ? selected.location : locationLabels;
+    const id = choices.size === 1 ? choices.keys().next().value : null;
+    const source = sourceStatus.find((entry) => entry.id === id);
+    const supported = source && (source.state === 'local' || (source.state === 'mounted' && source.managed));
+    scanFolderBtn.hidden = !supported || !!source.review;
+    const hint = !id ? 'Select one library source to scan this folder.'
+      : source?.review ? 'Review missing videos before scanning this folder.'
+      : !supported ? 'Folder scans require an online local folder or an Archive-managed mount.'
+      : `${locationNames.get(id)} · ${folder} and subfolders. Use Rescan for moves and deletions.`;
+    if ($('folderScanHint').textContent !== hint) $('folderScanHint').textContent = hint;
+    if (!scanFolderBtn.hidden) {
+      scanFolderBtn.dataset.sourceId = id;
+      scanFolderBtn.dataset.folder = folder;
+    }
+  }
+
   const facetResults = $('facetResults');
-  function renderFacets() {
+  function renderFacets(onlyKey) {
     const matches = mountState === 'unconfigured' ? 'No library sources'
       : curationViewBlocked || catalogFailure && libraryRevision < 0 ? 'Results unavailable'
       : libraryRevision < 0 || grid.hidden ? 'Loading results…'
@@ -1304,18 +1445,38 @@
     if (facetResults.textContent !== matches) facetResults.textContent = matches;
     syncFilterCount();
     if (facets.hidden) return;
+    syncFolderScan();
     const sidebarTop = facets.scrollTop;
     const focus = document.activeElement;
-    const previous = Array.from(facetList.children, (facet) => ({
-      open: facet.open,
-      focused: facet.contains(focus),
-      scrollTop: facet.lastElementChild.scrollTop,
-    }));
     let nextFocus;
-    facetList.textContent = '';
     for (const [i, group] of GROUPS.entries()) {
-      const oldFacet = previous[i];
-      const restoreFocus = oldFacet?.focused;
+      if (onlyKey && group.key !== onlyKey) continue;
+      let details = facetList.children[i];
+      if (!details) {
+        details = document.createElement('details');
+        details.className = 'facet';
+        details.open = group.open;
+        const body = document.createElement('div');
+        body.className = 'facet-body';
+        details.append(document.createElement('summary'), body);
+        details.addEventListener('toggle', () => {
+          if (details.open && !body.childElementCount) renderFacets(group.key);
+        });
+        facetList.append(details);
+      }
+      const summary = details.firstElementChild;
+      const selectedCount = selected[group.key].size;
+      const label = group.label + (selectedCount ? ' · ' + selectedCount : '');
+      if (summary.textContent !== label) summary.textContent = label;
+      const body = details.lastElementChild;
+      if (!details.open) {
+        body.replaceChildren();
+        continue;
+      }
+      const restoreFocus = body.contains(focus);
+      if (restoreFocus) nextFocus = summary;
+      const scrollTop = body.scrollTop;
+      const rows = document.createDocumentFragment();
       const unavailable = curationViewBlocked || !curationAvailable && group.key === 'tag';
       const counts = new Map();
       for (const video of unavailable ? [] : queryMatches) {
@@ -1350,23 +1511,11 @@
         return group.sort === 'count' ? b[1] - a[1] || byName : byName;
       });
 
-      const details = document.createElement('details');
-      details.className = 'facet';
-      details.open = oldFacet?.open ?? group.open;
-
-      const summary = document.createElement('summary');
-      const selectedCount = selected[group.key].size;
-      summary.textContent = group.label + (selectedCount ? ' · ' + selectedCount : '');
-      details.append(summary);
-      if (restoreFocus) nextFocus = summary;
-
-      const body = document.createElement('div');
-      body.className = 'facet-body';
       if (!values.length) {
         const none = document.createElement('p');
         none.className = 'facet-none';
         none.textContent = unavailable ? 'Waiting for your saved data.' : group.key === 'tag' ? 'No tags' : 'No values';
-        body.append(none);
+        rows.append(none);
       } else {
         const limit = expanded[group.key] ? values.length : (group.limit || 30);
         const most = values.reduce((max, entry) => Math.max(max, entry[1]), 1);
@@ -1388,7 +1537,7 @@
           num.className = 'facet-count';
           num.textContent = String(count);
           row.append(cb, name, num);
-          body.append(row);
+          rows.append(row);
         }
         if (values.length > limit) {
           const more = document.createElement('button');
@@ -1397,17 +1546,16 @@
           more.textContent = 'Show all ' + values.length;
           more.addEventListener('click', () => {
             expanded[group.key] = true;
-            renderFacets();
+            renderFacets(group.key);
           });
-          body.append(more);
+          rows.append(more);
         }
       }
 
-      details.append(body);
-      facetList.append(details);
-      body.scrollTop = oldFacet?.scrollTop || 0;
+      body.replaceChildren(rows);
+      if (scrollTop) body.scrollTop = scrollTop;
     }
-    facets.scrollTop = sidebarTop;
+    if (sidebarTop) facets.scrollTop = sidebarTop;
     if (nextFocus) {
       nextFocus.focus({ preventScroll: true });
       const scroll = nextFocus.closest('.facet-body');
@@ -1516,7 +1664,7 @@
   function renderPreviewState(p) {
     if (!previewState) return;
     if (p?.enabled && p.state === 'running') previewState.textContent = 'Preparing preview…';
-    else if (p?.enabled && p.state === 'error') previewState.textContent = 'Could not load the preview. Point to the video to try again.';
+    else if (p?.enabled && p.state === 'error') previewState.textContent = 'Could not load the preview. Try again in a minute.';
     else previewState.textContent = '';
     if (p?.enabled && p.detail) previewState.title = p.detail;
     else previewState.removeAttribute('title');
@@ -1592,6 +1740,7 @@
     const started = performance.now();
     const locationsChanged = libraryRevision >= 0 && (selected.location.size || options.removedSource) &&
       S.pruneLocations(selected, locationLabels, videos, options.removedSource);
+    const titlesOnly = options.typing && !pathMode && !parsed.terms.some((term) => term.field === 'folder');
     parsed = S.parse(q);
     curationViewBlocked = !curationAvailable && (Boolean(collection) || hiddenOnly || sort === 'recent' || selected.tag.size > 0 ||
       parsed.terms.some((term) => term.field === 'tag' ||
@@ -1599,13 +1748,20 @@
     syncCollections();
     renderAvailability();
     const search = { pathMode, items, showHidden: hiddenOnly };
-    queryMatches = grid.hidden || curationViewBlocked ? [] : videos.filter((video) =>
+    activeGroups = VIDEO_GROUPS.filter(({ key }) => selected[key].size);
+    const filterCopy = S.copyFilter(parsed, pathMode);
+    // A source, folder or positive path term can change the copy that sets the sort key.
+    const primary = sort === 'path' && !filterCopy && !selected.location.size && !selected.folder.size;
+    if (primary && !pathOrder) {
+      pathOrder = videos.slice().sort((a, b) => collator.compare(a.paths[0].rel, b.paths[0].rel));
+    }
+    const candidates = primary ? pathOrder : videos;
+    queryMatches = grid.hidden || curationViewBlocked ? [] : candidates.filter((video) =>
       (collection !== 'continue' || canResume(video)) &&
       (collection !== 'favorite' || items[video.id]?.fav) &&
       (!hiddenOnly || items[video.id]?.hidden) &&
       (!dupOnly || (Array.isArray(video.paths) && video.paths.length > 1)) &&
       S.matches(video, parsed, search));
-    const filterCopy = S.copyFilter(parsed, pathMode);
     const list = queryMatches.filter((video) => {
       const paths = video.paths;
       video._matchingPaths = filterCopy && paths.length > 1 ? paths.filter(filterCopy) : paths;
@@ -1616,9 +1772,10 @@
       video.preferredCopy = paths.length > 1 && (selected.location.size || selected.folder.size || filterCopy) ? entry.copy : '';
       return true;
     });
-    sortList(list);
+    if (!primary) sortList(list);
+    const reused = titlesOnly && !filterCopy && refreshTitles(list);
     visible = list;
-    renderGrid(options.keepDepth);
+    if (!reused) renderGrid(options.keepDepth);
     renderFacets();
     if (!grid.hidden) {
       if (curationViewBlocked) {
@@ -1687,26 +1844,22 @@
     const removedSource = [...locationLabels.keys()].some((id) => !nextLabels.has(id));
     locationLabels = nextLabels;
     locationNames = S.locationNames(nextLabels);
-    videos = data.videos.map(prepare);
+    setVideos(data.videos);
     if (selectedIds.size) {
-      const missing = new Set(selectedIds);
-      for (const video of videos) {
-        missing.delete(video.id);
-        if (!missing.size) break;
-      }
-      for (const id of missing) selectedIds.delete(id);
+      for (const id of selectedIds) if (!videosById.has(id)) selectedIds.delete(id);
       updateBulkBar();
     }
-    if (tagDialog.open && !videoById(tagTarget)) tagDialog.close();
+    if (tagDialog.open && !videosById.get(tagTarget)) tagDialog.close();
     if (copiesDialog.open) {
       const id = copiesDialog.dataset.id;
-      if (videoById(id)?.paths.length > 1) openCopiesDialog(id);
+      if (videosById.get(id)?.paths.length > 1) openCopiesDialog(id);
       else copiesDialog.close();
     }
     updateDupCount();
     updateShelfCounts();
     const scanned = data.scannedAt ? new Date(data.scannedAt).toLocaleString() : 'never';
-    libState.textContent = 'Library scanned ' + scanned + (data.scan && data.scan.state === 'scanning' ? ' · scanning' : '');
+    libState.textContent = data.scan?.state === 'scanning'
+      ? 'Preparing video details and thumbnails…' : 'Library scanned ' + scanned;
     apply({ write: false, keepDepth: true, removedSource });
   }
 
@@ -1748,7 +1901,7 @@
   qInput.addEventListener('input', () => {
     q = qInput.value;
     clearTimeout(debounce);
-    debounce = setTimeout(() => apply({ write: true }), 80);
+    debounce = setTimeout(() => apply({ typing: true }), 12);
   });
 
   function clearSearch() {
@@ -1795,14 +1948,14 @@
     if (view === 'grid' || !(await savePrefs({ view: 'grid' }))) return;
     view = 'grid';
     syncViewControls();
-    apply({ push: true });
+    apply({ push: true, keepDepth: true });
   });
 
   viewListBtn.addEventListener('click', async () => {
     if (view === 'list' || !(await savePrefs({ view: 'list' }))) return;
     view = 'list';
     syncViewControls();
-    apply({ push: true });
+    apply({ push: true, keepDepth: true });
   });
 
   function animatePointerOpen(trigger, menu) {
@@ -1877,8 +2030,10 @@
   });
   window.addEventListener('archive:prefs', () => {
     const prevView = view;
+    const prevDensity = density;
     applyPrefs();
     if (libraryReady && view !== prevView) apply({ write: false, keepDepth: true });
+    else if (viewport && view === 'grid' && density !== prevDensity) renderGrid(true);
   });
 
   window.addEventListener('archive:status', (e) => {
@@ -1888,6 +2043,8 @@
     const wasAvailable = sourceAvailable();
     const sourcesChanged = s.sourceRevision > sourceRevision && libraryRevision >= 0 && s.libraryRevision > libraryRevision;
     sourceRevision = s.sourceRevision;
+    sourceStatus = s.sources;
+    if (!facets.hidden) syncFolderScan();
     mountState = s.mount.state;
     catalogAvailable = !!s.catalogAvailable;
     const scan = s.scan?.state;
@@ -1898,7 +2055,7 @@
           : 'No videos in the library yet. Use Rescan to check your sources.';
     if (sourcesChanged) {
       libraryRevision = -1;
-      videos = [];
+      setVideos([]);
       libState.textContent = '';
       clearSelection();
       if (copiesDialog.open) copiesDialog.close();
@@ -2159,6 +2316,7 @@
       refreshTags();
       window.ArchivePlayer.setState(items);
       apply({ write: false, keepDepth: true });
+      showImportLimit(0);
       curationResult.textContent = 'Favorites, tags and history cleared. Backup saved.';
     } catch (e) {
       curationResult.textContent = 'Could not clear favorites, tags and history: ' + e.message;
@@ -2173,11 +2331,8 @@
     const file = importFile.files && importFile.files[0];
     importFile.value = '';
     if (!file) return;
-    let data;
-    try {
-      data = JSON.parse(await file.text());
-    } catch (_) {
-      window.alert('Archive couldn’t read this file. Choose a JSON backup of your favorites, tags and history.');
+    if (importLimit && file.size > importLimit) {
+      curationResult.textContent = `This file is too large to import. Choose a backup up to ${importLimit / (1024 * 1024)} MiB.`;
       return;
     }
     if (!window.confirm('Import this backup?\n\nThis replaces your favorites, tags, watch history, seen and hidden marks, saved views, and display and playback preferences.\n\nArchive saves a backup first. Your video files and sources won’t change.')) return;
@@ -2187,17 +2342,12 @@
     }
     savedViewsBusy = true;
     syncSavedViewActions();
-    // Drop redundant queries before upload so older exports can fit the request limit.
-    if (Array.isArray(data?.savedSearches)) {
-      for (const entry of data.savedSearches) {
-        if (typeof entry?.q === 'string' && typeof entry.viewHash === 'string') delete entry.q;
-      }
-    }
+    curationResult.textContent = 'Importing your backup…';
     try {
       const res = await fetch('/api/state/import', {
         method: 'POST',
         headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: file,
       });
       if (!res.ok) {
         const failure = await res.json().catch(() => null);
@@ -2207,10 +2357,11 @@
       removedSavedView = null;
       savedFeedback.textContent = '';
       showBulkNotice();
-      await loadState();
+      const loaded = await loadState();
       apply({ write: false });
+      curationResult.textContent = loaded ? 'Backup imported.' : 'Backup imported. Retry loading saved data in the library.';
     } catch (e) {
-      window.alert('Import failed: ' + e.message);
+      curationResult.textContent = 'Import failed: ' + e.message;
     } finally {
       savedViewsBusy = false;
       syncSavedViewActions();
@@ -2220,13 +2371,16 @@
   window.addEventListener('popstate', applyFromHash);
   window.addEventListener('hashchange', applyFromHash);
 
-  if ('IntersectionObserver' in window) {
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) appendChunk();
-    }, { rootMargin: '600px' });
-    io.observe(sentinel);
-  }
-  window.addEventListener('scroll', maybeMore, { passive: true });
+  window.addEventListener('scroll', updateWindow, { passive: true });
+  window.addEventListener('resize', updateWindow);
+  new ResizeObserver(() => {
+    // Opening Filters can change the column count without resizing the window.
+    if (grid.clientWidth && grid.clientWidth !== viewport?.width && visible.length && !curationViewBlocked) {
+      requestAnimationFrame(() => {
+        if (grid.clientWidth && grid.clientWidth !== viewport?.width) renderGrid(true);
+      });
+    }
+  }).observe(grid);
 
   const topBar = document.querySelector('.bar');
   const libraryBar = document.querySelector('.library-bar');

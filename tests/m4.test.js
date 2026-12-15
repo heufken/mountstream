@@ -133,6 +133,35 @@ test('path mode searches relative paths', () => {
   assert.equal(matches(a, 'clips2', { pathMode: true }), false);
 });
 
+test('a path query and both filters must match one copy; exclusions still apply across copies', () => {
+  const paths = [
+    { sourceId: 'main', rel: 'Trips\\river.mp4' },
+    { sourceId: 'side', rel: 'Trips\\mountain.mp4' },
+    { sourceId: 'main', rel: 'Other\\mountain.mp4' },
+  ];
+  const clip = video({ name: 'river', paths });
+  const selected = { location: new Set(['main']), folder: new Set(['Trips']) };
+  const query = S.parse('mountain folder:trips');
+  const matching = paths.filter(S.copyFilter(query, true));
+  assert.equal(S.preferredPath(matching, selected), undefined);
+  const counts = new Map();
+  S.countPaths(counts, matching, selected, 'location');
+  assert.deepEqual([...counts], [['side', 1]]);
+  selected.location.clear();
+  assert.equal(S.preferredPath(matching, selected), paths[1]);
+  assert.equal(matches(clip, 'mountain -river', { pathMode: true }), false);
+});
+
+test('tag searches see additions and removals without reloading the catalog', () => {
+  const parsed = S.parse('tag:road -tag:skip');
+  const items = { [a.id]: { tags: ['Road'] } };
+  assert.equal(S.matches(a, parsed, { items }), true);
+  items[a.id].tags.push('SKIP');
+  assert.equal(S.matches(a, parsed, { items }), false);
+  delete items[a.id];
+  assert.equal(S.matches(a, parsed, { items }), false);
+});
+
 test('highlight ranges and segments', () => {
   const parsed = S.parse('COASTAL -other');
   assert.equal(S.matches(b, parsed), true);

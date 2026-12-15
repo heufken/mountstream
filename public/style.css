@@ -202,6 +202,9 @@ body:has(dialog[open]) { overflow: hidden; }
 .facet-row.zero .facet-name { color: var(--mut); }
 .facet-none { margin: 4px; color: var(--mut); font-size: 12px; }
 .facet-more, .saved-box #btnSaveSearch { margin: 4px 0 2px; width: 100%; }
+#folderScan { padding-block: 6px; }
+#btnScanFolder { width: 100%; min-height: 32px; }
+#folderScanHint { margin: 5px 4px; font-size: 12px; overflow-wrap: anywhere; }
 
 .grid { display: grid; grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr)); gap: 24px 18px; }
 .grid[data-density="20"] { --columns: 1; }
@@ -299,7 +302,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .scanning .scan-icon { animation: none; }
   .vcard :is(.vacts, .vplay, .vsel) { transition: none; }
 }
-.sentinel { height: 1px; }
+/* Window changes preserve the measured row under the viewport, not a browser-selected anchor. */
+#grid { overflow-anchor: none; }
 
 /* List view (M7) */
 .grid.list { display: block; }

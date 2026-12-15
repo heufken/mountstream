@@ -204,6 +204,50 @@ function numbered(count, offset = 0) {
   }));
 }
 
+test('folder publication preserves other copies, full scan dates and the pre-replacement backup', (t) => {
+  const { cfg, a, b, file } = fixture(t);
+  const catalog = createCatalog(cfg);
+  const [old, shared] = numbered(2);
+  const rel = 'Shows\\One\\episode.mp4';
+  seed(catalog, cfg, a, [
+    { ...old, rel }, { ...old, rel: 'Shows\\One more\\copy.mp4' }, shared,
+  ]);
+  seed(catalog, cfg, b, [{ ...shared, rel }]);
+  const before = fs.readFileSync(file);
+  const scoped = catalog.forSource(a, undefined, 'Shows/One');
+  const next = indexClips(library.empty(a.sourceRoot), [
+    { ...shared, rel }, { ...old, rel: 'Shows\\One\\Extras\\new.mp4' },
+  ]);
+  next.scannedAt = 999;
+  scoped.save(cfg, next, 'publish');
+  assert.equal(scoped.addedFiles, 2);
+  const reopened = createCatalog(cfg);
+  assert.deepEqual(locations(reopened, shared.id), [[a.id, shared.rel], [a.id, rel], [b.id, rel]]);
+  assert.deepEqual(new Set(locations(reopened, old.id).map(([, name]) => name)),
+    new Set(['Shows\\One more\\copy.mp4', 'Shows\\One\\Extras\\new.mp4']));
+  const after = JSON.parse(fs.readFileSync(file)).sources.a;
+  assert.deepEqual({ ...after, fileIndex: null }, { ...JSON.parse(before).sources.a, fileIndex: null });
+  const backup = listBackups(cfg).find(({ reason }) => reason === 'prune');
+  assert.deepEqual(fs.readFileSync(backupPath(cfg, backup.name)), before);
+});
+
+test('large folder replacements require review against the entire source, even after restart', (t) => {
+  const { cfg, a, file } = fixture(t);
+  const catalog = createCatalog(cfg);
+  const batch = numbered(10).map((item) => ({ ...item, rel: 'Batch\\' + item.rel }));
+  const [outside] = numbered(1, 50);
+  seed(catalog, cfg, a, [...batch, outside]);
+  const before = fs.readFileSync(file);
+  const next = indexClips(library.empty(a.sourceRoot), batch.map((item) => ({ ...item, id: outside.id })));
+  const review = catalog.forSource(a, undefined, 'Batch').save(cfg, next, 'publish');
+  assert.equal(review.missing, 10);
+  assert.equal(review.found, 11);
+  const reopened = createCatalog(cfg);
+  assert.equal(reopened.recovery(a).review.signature, review.signature);
+  assert.throws(() => reopened.forSource(a, undefined, 'Batch'), { statusCode: 409 });
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
 test('the slow initial scan still counts after a quick cached scan and restart', (t) => {
   const { a, cfg } = fixture(t);
   const clips = numbered(2);
@@ -312,6 +356,7 @@ test('backup failure blocks pruning, removal, and restore, leaving disk and acti
   const { a, b, cfg, file } = fixture(t);
   const catalog = createCatalog(cfg);
   const clips = numbered(3);
+  clips[0].rel = 'Batch\\one.mp4';
   seed(catalog, cfg, a, clips);
   const before = fs.readFileSync(file);
   const daily = listBackups(cfg)[0];
@@ -320,6 +365,9 @@ test('backup failure blocks pruning, removal, and restore, leaving disk and acti
     if (path.dirname(to) === path.dirname(backupPath(cfg, daily.name))) throw new Error('disk full');
     return original(from, to);
   });
+  const scoped = catalog.forSource(a, undefined, 'Batch');
+  const replacement = indexClips(library.empty(a.sourceRoot), [{ ...clips[0], id: clips[1].id }]);
+  assert.throws(() => scoped.save(cfg, replacement, 'publish'), /back up/);
   assert.throws(() => seed(catalog, cfg, a, clips.slice(1)), /back up/);
   assert.throws(() => createCatalog({ ...cfg, sources: [b] }), /back up/);
   assert.throws(() => catalog.restore(daily.name), /back up/);

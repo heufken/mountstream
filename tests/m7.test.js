@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { setImmediate: turn } = require('node:timers/promises');
 
 const media = require('../lib/media');
 const previews = require('../lib/previews');
@@ -205,40 +206,289 @@ test('startup trims only preview sprites and leaves recent work files for housek
   assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep');
 });
 
-test('hover misses do not start another extraction while busy, and cancellation leaves no sprite', async (t) => {
+function hoverFixture(t, previewSource) {
   const tmp = tempRoot();
-  t.after(tmp.cleanup);
-  let busy = true;
-  const videos = {
-    [ID]: { id: ID, durationSec: 2 },
-    [OTHER]: { id: OTHER, durationSec: 2 },
+  const videos = {};
+  for (const id of [ID, OTHER, THIRD]) videos[id] = { id, durationSec: 2 };
+  const live = new Set();
+  const timers = new Set();
+  let now = Date.now();
+  const f = {
+    live, videos, lookups: [], busy: false, exitCode: null,
+    dir: tmp.cfg.previewsDir,
+    files: () => fs.readdirSync(tmp.cfg.previewsDir),
+    tick(ms) {
+      now += ms;
+      for (const timer of timers) {
+        if (timer.due > now) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+    close(code) {
+      for (const child of live) child.close(code);
+    },
   };
-  previews.init(tmp.cfg, () => ({ videos }), { shouldWait: () => busy });
-  t.mock.method(media, 'resolvePath', async () => ({ file: 'source.mp4' }));
-
-  let spawned;
-  const killed = [];
-  let started = 0;
-  const writing = new Promise((resolve) => { spawned = resolve; });
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(global, 'setTimeout', (fn, ms) => {
+    const timer = { fn, due: now + ms };
+    timers.add(timer);
+    return timer;
+  });
+  t.mock.method(global, 'clearTimeout', (timer) => timers.delete(timer));
+  previews.init(tmp.cfg, () => ({ videos }), { shouldWait: () => f.busy, previewSource });
+  t.mock.method(media, 'resolvePath', async ({ id }) => {
+    f.lookups.push(id);
+    return { file: id, entry: { sourceId: 'local' } };
+  });
   t.mock.method(cp, 'spawn', (_cmd, args) => {
-    fs.writeFileSync(args.at(-1), 'partial sprite');
-    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-    child.kill = () => {
-      killed.push(child);
-      queueMicrotask(() => child.emit('close', 1));
-    };
-    if (++started === 2) spawned();
+    const out = args.at(-1);
+    fs.writeFileSync(out, 'partial');
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), stderr: new PassThrough(), kills: 0,
+      kill() { this.kills++; },
+      close(code) {
+        // A killed writer can still flush before its close event.
+        fs.appendFileSync(out, 'last bytes');
+        live.delete(this);
+        this.emit('close', code);
+      },
+    });
+    live.add(child);
+    if (f.exitCode !== null) queueMicrotask(() => child.close(f.exitCode));
     return child;
   });
+  t.after(async () => {
+    const drained = previews.cancel();
+    f.close(1);
+    await drained;
+    tmp.cleanup();
+  });
+  return f;
+}
 
-  assert.equal(previews.request(ID), false);
-  busy = false;
+test('A–B–C keeps only C and waits for both abandoned writers to close before starting it', async (t) => {
+  const f = hoverFixture(t);
+  const pointer = new AbortController();
+  const a = previews.request(ID, pointer.signal);
+  await turn();
+  const [first, second] = f.live;
+  pointer.abort();
+  assert.equal(await a, false);
+  f.tick(700);
+  const b = previews.request(OTHER);
+  assert.equal(previews.request(OTHER), b);
+  const c = previews.request(THIRD);
+  assert.equal(await b, false);
+  f.tick(199);
+  assert.equal(first.kills + second.kills, 0);
+  f.tick(1);
+  assert.equal(first.kills, 1);
+  assert.equal(second.kills, 1);
+  first.close(1);
+  second.emit('error', new Error('late child error'));
+  f.tick(2001);
+  await turn();
+  assert.deepEqual(f.lookups, [ID], 'neither error nor the usual kill fallback releases the writer');
+  f.exitCode = 0;
+  second.close(1);
+  assert.equal(await c, true);
+  assert.deepEqual(f.lookups, [ID, THIRD]);
+  assert.equal(f.live.size, 0);
+  assert.deepEqual(f.files(), [THIRD + '.jpg']);
+});
+
+test('one viewer leaving does not cancel another; returning to A during grace reuses it instead of queued B', async (t) => {
+  const f = hoverFixture(t);
+  const one = new AbortController();
+  const two = new AbortController();
+  const a = previews.request(ID, one.signal);
+  const shared = previews.request(ID, two.signal);
+  await turn();
+  one.abort();
+  assert.equal(await a, false);
+  f.tick(1000);
+  two.abort();
+  assert.equal(await shared, false);
+  f.tick(899);
+  const b = previews.request(OTHER);
+  const back = previews.request(ID, new AbortController().signal);
+  assert.equal(await b, false);
+  f.tick(1000);
+  for (const child of f.live) assert.equal(child.kills, 0);
+  f.exitCode = 0;
+  f.close(0);
+  assert.equal(await back, true);
+  assert.deepEqual(f.lookups, [ID]);
+  assert.deepEqual(f.files(), [ID + '.jpg']);
+});
+
+test('abandoning both current and pending hovers leaves no work, even with no replacement request', async (t) => {
+  const f = hoverFixture(t);
+  const first = new AbortController();
+  const other = new AbortController();
+  const a = previews.request(ID, first.signal);
+  const b = previews.request(OTHER, other.signal);
+  await turn();
+  first.abort();
+  other.abort();
+  assert.deepEqual(await Promise.all([a, b]), [false, false]);
+  assert.equal(previews.request(OTHER, other.signal), false);
+  f.tick(900);
+  for (const child of f.live) assert.equal(child.kills, 1);
+  f.close(1);
+  await turn();
+  assert.equal(previews.status().state, 'idle');
+  assert.deepEqual(f.lookups, [ID]);
+  assert.deepEqual(f.files(), []);
+});
+
+test('a return after grace waits for a fresh extraction of the same video', async (t) => {
+  const f = hoverFixture(t);
+  const first = new AbortController();
+  const a = previews.request(ID, first.signal);
+  await turn();
+  first.abort();
+  assert.equal(await a, false);
+  f.tick(900);
+  const back = previews.request(ID);
+  await turn();
+  assert.deepEqual(f.lookups, [ID]);
+  f.exitCode = 0;
+  f.close(1);
+  assert.equal(await back, true);
+  assert.deepEqual(f.lookups, [ID, ID]);
+  assert.deepEqual(f.files(), [ID + '.jpg']);
+});
+
+test('playback interrupts final sprite assembly immediately and discards all waiting hovers', async (t) => {
+  const f = hoverFixture(t);
   const job = previews.request(ID);
-  await writing;
-  assert.equal(previews.request(OTHER), false);
-  busy = true;
-  await previews.cancel();
+  await turn();
+  f.close(0); // End frames
+  await turn();
+  f.close(0); // Missing thumbnail
+  await turn();
+  assert.ok(f.files().some((name) => name.endsWith('.tmp.jpg')));
+  const pending = previews.request(OTHER);
+  f.busy = true;
+  const drained = previews.cancel();
+  assert.equal(await pending, false);
+  assert.equal(previews.request(THIRD), false);
+  assert.equal(f.live.size, 1);
+  for (const child of f.live) assert.equal(child.kills, 1);
+  f.close(0);
+  await drained;
   assert.equal(await job, false);
-  assert.equal(killed.length, 2);
-  assert.deepEqual(fs.readdirSync(tmp.cfg.previewsDir), []);
+  assert.deepEqual(f.files(), []);
+  assert.deepEqual(f.lookups, [ID]);
+  assert.equal(previews.status().state, 'idle');
+});
+
+test('scan and shutdown drain both seeks, clear the queue, and never count busy or cancellation as failures', async (t) => {
+  const f = hoverFixture(t);
+  for (let i = 0; i < 3; i++) {
+    const active = previews.request(ID);
+    const pending = previews.request(OTHER);
+    await turn();
+    f.busy = true;
+    const drained = Promise.all([previews.cancel(), previews.cancel()]);
+    assert.equal(await pending, false);
+    assert.equal(previews.request(ID), false);
+    assert.equal(f.live.size, 2);
+    for (const child of f.live) assert.equal(child.kills, 1);
+    f.close(1);
+    await drained;
+    assert.equal(await active, false);
+    assert.deepEqual(f.files(), []);
+    f.busy = false;
+  }
+  f.exitCode = 0;
+  assert.equal(await previews.request(ID), true);
+  assert.deepEqual(f.lookups, [ID, ID, ID, ID]);
+});
+
+test('leaving during mount HTTP startup unblocks the next hover and ignores late source resolution', async (t) => {
+  let release;
+  const f = hoverFixture(t, (file) => file === ID ? new Promise((resolve) => { release = resolve; }) : null);
+  const pointer = new AbortController();
+  const a = previews.request(ID, pointer.signal);
+  await turn();
+  pointer.abort();
+  assert.equal(await a, false);
+  f.exitCode = 0;
+  const b = previews.request(OTHER);
+  f.tick(900);
+  assert.equal(await b, true);
+  release(null);
+  await turn();
+  assert.deepEqual(f.files(), [OTHER + '.jpg']);
+  assert.equal(f.live.size, 0);
+});
+
+test('pending work rechecks the current catalog and scanner state before starting', async (t) => {
+  const f = hoverFixture(t);
+  f.exitCode = 0;
+  const first = previews.request(ID);
+  const removed = previews.request(OTHER);
+  delete f.videos[OTHER];
+  assert.equal(await first, true);
+  assert.equal(await removed, false);
+
+  f.videos[OTHER] = { id: OTHER, durationSec: 2 };
+  const next = previews.request(THIRD);
+  const pending = previews.request(OTHER);
+  f.busy = true;
+  await next;
+  assert.equal(await pending, false);
+  assert.deepEqual(f.lookups, [ID, THIRD]);
+});
+
+test('three extraction failures cool only that ID for a minute, then it can recover', async (t) => {
+  const f = hoverFixture(t);
+  f.exitCode = 1;
+  for (let i = 0; i < 3; i++) assert.equal(await previews.request(ID), false);
+  assert.deepEqual(f.files(), []);
+  assert.equal(previews.status().state, 'error');
+  f.exitCode = 0;
+  assert.equal(previews.request(ID), false);
+  assert.equal(await previews.request(OTHER), true);
+  f.tick(59999);
+  assert.equal(previews.request(ID), false);
+  assert.deepEqual(f.lookups, [ID, ID, ID, OTHER]);
+  f.tick(1);
+  assert.equal(await previews.request(ID), true);
+  assert.equal(previews.status().state, 'idle');
+});
+
+test('old failures and failures before a successful extraction do not accumulate', async (t) => {
+  const f = hoverFixture(t);
+  f.exitCode = 1;
+  for (let i = 0; i < 2; i++) assert.equal(await previews.request(ID), false);
+  f.tick(60000);
+  for (let i = 0; i < 2; i++) assert.equal(await previews.request(ID), false);
+  f.exitCode = 0;
+  assert.equal(await previews.request(ID), true);
+  fs.unlinkSync(path.join(f.dir, ID + '.jpg'));
+  f.exitCode = 1;
+  assert.equal(await previews.request(ID), false);
+  f.exitCode = 0;
+  assert.equal(await previews.request(ID), true);
+  assert.equal(f.lookups.length, 7);
+});
+
+test('failure history evicts the oldest ID when many different videos fail', async (t) => {
+  const f = hoverFixture(t);
+  t.mock.method(require('../lib/log'), 'warn', () => {});
+  media.resolvePath.mock.mockImplementation(async () => null);
+  for (let i = 0; i < 3; i++) await previews.request(ID);
+  assert.equal(previews.request(ID), false);
+  for (let i = 0; i < 256; i++) {
+    const id = i.toString(16).padStart(16, '0');
+    f.videos[id] = { id, durationSec: 2 };
+    await previews.request(id);
+  }
+  media.resolvePath.mock.mockImplementation(async () => ({ file: ID, entry: {} }));
+  f.exitCode = 0;
+  assert.equal(await previews.request(ID), true);
 });

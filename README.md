@@ -48,6 +48,15 @@ use **filters → library source** to narrow the results. source and folder
 filters must match the same copy. playback uses a matching copy. **rescan**
 checks enabled sources and refreshes mounts the app manages.
 
+for uploads to a known folder, select one **folder** below the root. if more
+than one source is enabled, select one **library source** too. choose
+**scan selected folder** for additions or replacements. use a full rescan for
+moves, deletions, or new top-level folders.
+
+additions can appear before thumbnails finish. a stopped or failed scan
+returns to the last completed list. grid and list render nearby results only;
+use the app's search to find videos outside the visible rows.
+
 the preview cache keeps up to 64 mib and removes the least recently used
 previews first. `node server.js --doctor` checks your setup.
 
@@ -89,6 +98,11 @@ marks, saved views, and app preferences. **import from file** replaces them.
 **clear** keeps saved views and preferences. import and clear back up the
 current state first. neither changes your sources or video files.
 
+**import from file** accepts up to 32 mib. for a trusted export marked
+`-manual-restore-only.json`, quit, make a separate backup of `data\`, and copy
+the export to `data\state.json` before restarting. this replaces saved
+curation and preferences.
+
 under **settings → data & backups → video list backups**, choose **restore list**
 to restore the list for matching sources, not the video files. re-add a
 removed source before restoring its list. rescan afterward. to undo a restore,
@@ -129,7 +143,8 @@ backs it up first. adding that source again then needs a fresh scan. rebuild
 - **favorites, tags, and history are unavailable:** use **retry loading saved
   data**. you can still browse and play, but hidden videos may appear and
   progress won't be saved. if asked for a backup, restore it before restarting.
-- **playback fails:** try **open in vlc** from the file details.
+- **playback fails:** the app retries a stuck read once from the last playable
+  position. if it fails again, use **retry playback** or **open in vlc**.
 - **could not load the preview:** check `ffmpeg` and rescan if the source changed.
 - **state won't save:** check free space and write access to `data\`. export state
   before quitting if the error persists. preserve an unreadable `state.json`

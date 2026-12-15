@@ -412,6 +412,39 @@ test('two managed mounts keep their PID records, RC requests and previews separa
   assert.deepEqual(f.probes.filter(([command]) => command === 'taskkill').map(([, args]) => args[1]), [String(children[1].pid)]);
 });
 
+test('a recursive folder refresh requires success for exactly the requested directory', async (t) => {
+  const folder = 'Shows/Season 1';
+  const requests = [];
+  let result = { '': 'OK' };
+  const server = await listen(t, async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push([req.url, JSON.parse(body)]);
+    res.end(JSON.stringify({ result }));
+  });
+  const f = fixture(t, {
+    drive: false,
+    rcPort: server.address().port,
+    spawn: (cfg) => {
+      fs.mkdirSync(cfg.sourceRoot);
+      return Object.assign(new EventEmitter(), { pid: IDENTITY.pid, stderr: new PassThrough() });
+    },
+    probe: () => ({ status: 0, stdout: JSON.stringify(IDENTITY) }),
+  });
+  await f.start();
+  await f.refresh();
+  await assert.rejects(f.refresh(undefined, folder), /folder refresh failed/);
+  result = { [folder]: 'OK', other: 'failed' };
+  await assert.rejects(f.refresh(undefined, folder), /folder refresh failed/);
+  result = { [folder]: 'OK' };
+  await f.refresh(undefined, folder);
+  assert.equal(f.state.refreshWarning, '');
+  assert.deepEqual(requests[0], ['/vfs/refresh', { recursive: 'true' }]);
+  for (const request of requests.slice(1)) {
+    assert.deepEqual(request, ['/vfs/refresh', { recursive: 'true', dir: folder }]);
+  }
+});
+
 test('cancelling a managed refresh closes its request without a cached fallback warning', { timeout: 2000 }, async (t) => {
   const server = await listen(t, (_req, res) => {
     res.write('{"result":');

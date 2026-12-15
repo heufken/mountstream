@@ -260,6 +260,10 @@
             <button id="btnSaveSearch" class="btn btn-small" type="button" title="Save the current filtered view">Save view</button>
           </div>
         </details>
+        <div id="folderScan" hidden>
+          <button id="btnScanFolder" class="btn btn-small" type="button" aria-describedby="folderScanHint">Scan selected folder</button>
+          <p id="folderScanHint" class="muted"></p>
+        </div>
         <div id="facetList"></div>
       </aside>
       <div class="library-results">
@@ -268,7 +272,6 @@
           <div></div><div></div><div></div><div></div>
         </div>
         <div id="grid" class="grid" hidden></div>
-        <div id="sentinel" class="sentinel" hidden></div>
       </div>
     </div>
   </main>
@@ -300,9 +303,10 @@
   <dialog id="quitDialog" class="tagdialog" aria-labelledby="quitTitle">
     <h2 id="quitTitle">Could not quit Archive</h2>
     <p id="quitError" role="status"></p>
+    <p id="quitImportLimit" class="muted"></p>
     <form method="dialog" class="tagform">
       <button id="btnRetryQuit" class="btn btn-small" type="button">Retry</button>
-      <a id="btnExportQuit" class="btn btn-small" href="/api/state/export" hidden>Export state</a>
+      <a id="btnExportQuit" class="btn btn-small" href="/api/state/export" aria-describedby="quitImportLimit" hidden>Export state</a>
       <button id="btnDiscardQuit" class="btn btn-small btn-danger" type="button" hidden>Quit without saving</button>
       <button class="btn btn-small" type="submit" autofocus>Keep Archive open</button>
     </form>
@@ -494,9 +498,10 @@
         <p class="muted">Export saves your activity to a file, not the videos themselves. It includes seen and hidden marks, saved views, and display and playback preferences. Import replaces all of this.</p>
         <section id="curationActions" aria-label="Backup actions">
           <p id="curationInfo" class="muted"></p>
+          <p id="importLimit" class="muted"></p>
           <div class="modal-actions">
-            <button id="btnImport" class="btn" type="button">Import from file…</button>
-            <a id="btnExport" class="btn" href="/api/state/export" download>Export to file</a>
+            <button id="btnImport" class="btn" type="button" aria-describedby="importLimit">Import from file…</button>
+            <a id="btnExport" class="btn" href="/api/state/export" aria-describedby="importLimit" download>Export to file</a>
             <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear favorites, tags and history" aria-haspopup="dialog" disabled>Clear…</button>
             <input id="importFile" type="file" accept="application/json,.json" hidden>
           </div>
