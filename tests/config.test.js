@@ -56,6 +56,10 @@ test('legacy sources keep their path semantics and settings preserve file-owned 
   assert.equal(cfg.sourceMode, 'rclone');
   assert.equal(cfg.sourceRoot, 'Z:\\');
   assert.equal(cfg.remote, 'Media:/Series/Collection');
+  assert.equal(cfg.sourcesExplicit, false);
+  assert.equal(cfg.sources[0].remote, cfg.remote);
+  assert.equal(cfg.sources[0].diskCache, true);
+  assert.equal(cfg.diskCacheExplicit, false);
   assert.equal(cfg.browserMode, 'custom');
   assert.equal(cfg.diskCache, true);
   const unchanged = prepareSettings(cfg, { browserMode: 'auto', diskCache: true });
@@ -98,6 +102,106 @@ test('settings reject file-only options, ad-hoc remotes, relative folders, and w
   ]) assert.throws(() => prepareSettings(cfg, patch), { statusCode: 400 });
 });
 
+const local = (sourceRoot, extra = {}) => ({ sourceMode: 'local', sourceRoot, ...extra });
+const managed = (remote, driveLetter, extra = {}) => ({ sourceMode: 'rclone', remote, driveLetter, ...extra });
+
+test('explicit sources save in order, retain disabled rows, and only change ID when repointed', (t) => {
+  const { cfg, file, read } = fixture(t, { sourceMode: 'local', sourceRoot: 'C:/Videos', futureSetting: 42 });
+  const next = prepareSettings(cfg, { sources: [
+    local('C:/Videos', { enabled: false }),
+    managed('Library:Shows/./Season/', 'x:', { diskCache: true }),
+  ] });
+  const saved = machineSettings(next);
+  const [videos, library] = saved.sources;
+  assert.equal(videos.id, cfg.sources[0].id);
+  assert.equal(videos.enabled, false);
+  assert.equal(library.sourceRoot, 'X:\\');
+  assert.equal(saved.remote, library.remote);
+  assert.equal(saved.diskCache, true);
+  assert.equal(next.sourcesExplicit, true);
+  assert.equal(next.diskCacheExplicit, true);
+  assert.equal(Object.hasOwn(library, 'rcPort'), false);
+  saveSettings(next);
+  assert.deepEqual(read().sources, saved.sources);
+  assert.equal(Object.hasOwn(read(), 'sourceMode'), false);
+  assert.equal(read().futureSetting, 42);
+
+  const reordered = prepareSettings(loadConfig(file), { sources: [
+    { ...library, remote: 'Library:Shows\\Season', driveLetter: 'Y:', diskCache: false, enabled: false },
+    local('c:/VIDEOS/./', { id: 'provided-id' }),
+  ] });
+  const changed = machineSettings(reordered);
+  assert.equal(changed.sourceRoot, 'C:\\VIDEOS');
+  assert.deepEqual(changed.sources.map((source) => source.id), [library.id, videos.id]);
+  assert.equal(changed.sources[0].sourceRoot, 'Y:\\');
+  assert.equal(changed.sources[0].diskCache, false);
+  assert.equal(changed.sources[0].enabled, false);
+  saveSettings(reordered);
+
+  const repointed = prepareSettings(loadConfig(file), { sources: [
+    { ...changed.sources[0], remote: 'Library:Movies' },
+    { ...changed.sources[1], enabled: false },
+  ] });
+  assert.notEqual(repointed.sources[0].id, library.id);
+  assert.equal(repointed.sources[1].id, videos.id);
+  assert.equal(repointed.sourceMode, '');
+  saveSettings(repointed);
+  const inactive = loadConfig(file);
+  assert.deepEqual(machineSettings(inactive).sources, machineSettings(repointed).sources);
+  saveSettings(prepareSettings(inactive, { sources: [] }));
+  assert.deepEqual(loadConfig(file).sources, []);
+});
+
+test('sources reject invalid shapes, normalized duplicates, and enabled overlaps', (t) => {
+  const { cfg } = fixture(t);
+  for (const [sources, message] of [
+    [null, /must be a list/],
+    [[null], /must be an object/],
+    [[[]], /must be an object/],
+    [[local('C:/Videos', { rclonePath: 'unsupported.exe' })], /supported source fields/],
+    [[local('C:/Videos', { enabled: 'false' })], /"enabled"/],
+    [[managed('Library:', 'X:', { diskCache: 0 })], /"diskCache"/],
+    [[local('C:/Videos'), local('c:\\MEDIA\\..\\VIDEOS\\', { enabled: false })], /duplicate/i],
+    [[managed('Library:Shows//Season/', 'X:'), managed('Library:Shows\\Season', 'Y:')], /duplicate/i],
+    [[local('\\\\nas\\Share\\Videos'), local('//NAS/share/Videos/Series')], /overlap/],
+    [[managed('Library:Shows', 'X:'), managed('Library:Shows/Series', 'Y:')], /overlap/],
+    [[managed('Library:', 'X:'), local('x:/Videos')], /overlap/],
+    [[managed('Library:', 'X:'), managed('Backup:', 'x:')], /different drive letters/],
+  ]) assert.throws(() => prepareSettings(cfg, { sources }), message);
+
+  const distinct = prepareSettings(cfg, { sources: [
+    local('C:/Video'), local('c:/Videos'), local('C:/Video/Series', { enabled: false }),
+    managed('Library:Shows', 'X:'), managed('Library:/Shows', 'Y:'),
+    managed('Backup:', 'X:', { enabled: false }),
+  ] });
+  assert.equal(distinct.sourceRoot, 'C:\\Video');
+});
+
+test('enabled managed sources get distinct runtime RC ports that skip the HTTP port', (t) => {
+  const sources = [
+    local('C:/Videos'), managed('Library:', 'X:'),
+    managed('Disabled:', 'Y:', { enabled: false }), managed('Backup:', 'Y:'),
+  ];
+  const { cfg } = fixture(t, { sources, rcPort: 47832, port: 47833 });
+  assert.deepEqual(cfg.sources.map((source) => source.rcPort), [undefined, 47832, undefined, 47834]);
+  const wrapped = fixture(t, { sources, rcPort: 65535, port: 65535 }).cfg;
+  assert.deepEqual(wrapped.sources.map((source) => source.rcPort), [undefined, 1024, undefined, 1025]);
+});
+
+test('a scalar settings patch on explicit sources updates main without discarding other rows', (t) => {
+  const { cfg, file } = fixture(t, { sources: [
+    local('C:/Videos', { enabled: false }),
+    managed('Library:', 'X:'),
+    managed('Backup:', 'Y:', { diskCache: true }),
+  ] });
+  saveSettings(prepareSettings(cfg, { driveLetter: 'Z:' }));
+  const reloaded = loadConfig(file);
+  assert.deepEqual(reloaded.sources.map((source) => source.id), cfg.sources.map((source) => source.id));
+  assert.equal(reloaded.driveLetter, 'Z:');
+  assert.equal(reloaded.sources[0].enabled, false);
+  assert.equal(reloaded.sources[2].diskCache, true);
+});
+
 test('save leaves the original intact on rename failure or an external edit', (t) => {
   const { cfg, dir, file } = fixture(t, '{"browserMode":"auto"}');
   const next = prepareSettings(cfg, { browserMode: 'system' });
@@ -111,6 +215,17 @@ test('save leaves the original intact on rename failure or an external edit', (t
   fs.writeFileSync(file, '{unfinished edit');
   assert.throws(() => saveSettings(next), { statusCode: 409 });
   assert.equal(fs.readFileSync(file, 'utf8'), '{unfinished edit');
+});
+
+test('a failed catalog activation restores the previous settings or first-run state', (t) => {
+  for (const raw of [undefined, '\uFEFF{"futureSetting":42}']) {
+    const { cfg, file } = fixture(t, raw);
+    const next = prepareSettings(cfg, { sources: [local('C:/Archive')] });
+    assert.throws(() => saveSettings(next, () => { throw new Error('disk full'); }), /disk full/);
+    assert.equal(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined, raw);
+    saveSettings(prepareSettings(cfg, { browserMode: 'system' }));
+    assert.equal(loadConfig(file).browserMode, 'system');
+  }
 });
 
 test('source checks distinguish readable folders and non-directories without running tools', async (t) => {
