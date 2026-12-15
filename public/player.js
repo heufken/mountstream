@@ -18,6 +18,7 @@
   let video = null;
   let msg = null;
   let msgText = null;
+  let errorAnnouncement = null;
   let msgActions = null;
   let titleEl = null;
   let queueEl = null;
@@ -205,6 +206,9 @@
     msg = el('div', 'player-msg');
     msg.hidden = true;
     msgText = el('p', '');
+    msgText.setAttribute('aria-hidden', 'true');
+    errorAnnouncement = el('p', 'sr-only');
+    errorAnnouncement.setAttribute('role', 'alert');
     msgActions = el('div', 'player-msg-actions');
     msg.append(msgText, msgActions);
     stage.append(video, msg);
@@ -290,7 +294,7 @@
     upNextBtn.append(upNextImage, nextText);
     upNextBtn.addEventListener('click', () => step(1));
     upNext.append(nextTitle, upNextBtn, upNextEnd);
-    root.append(top, stage, controls, info, upNext);
+    root.append(top, stage, errorAnnouncement, controls, info, upNext);
     document.body.append(root);
 
     wire();
@@ -645,6 +649,7 @@
 
     if (msg.contains(document.activeElement)) root.focus();
     msg.hidden = true;
+    errorAnnouncement.textContent = '';
     setNote('Opening…');
     video.pause();
     video.removeAttribute('src');
@@ -657,7 +662,11 @@
     video.load();
     updateTime(start);
     if (autoplay && !document.body.classList.contains('privacy-on')) {
-      video.play().catch(() => { setButtonIcon(playBtn, 'play', 'Play'); setNote('Press play to start.'); });
+      video.play().catch(() => {
+        if (video.error || !msg.hidden) return;
+        setButtonIcon(playBtn, 'play', 'Play');
+        setNote('Press play to start.');
+      });
     }
   }
 
@@ -669,6 +678,7 @@
     msgText.textContent = reason + (codec ? ' Codec: ' + codec + '.' : '') +
       (paths.length > 1 && vlcAvailable ? ' Try another copy in VLC.' : '') +
       ' If the file moved or changed, close the player and run Rescan.';
+    if (errorAnnouncement.textContent !== msgText.textContent) errorAnnouncement.textContent = msgText.textContent;
     if (msgActions.contains(document.activeElement)) root.focus();
     msgActions.textContent = '';
     const vlcLabel = vlcAvailable ? 'Open in VLC' : 'Configure VLC';
@@ -947,6 +957,7 @@
     video.removeAttribute('src');
     video.load();
     root.hidden = true;
+    errorAnnouncement.textContent = '';
     root.classList.remove('pip-min');
     document.body.classList.remove('player-pip');
     setPlayerModal(false);
