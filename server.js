@@ -17,7 +17,7 @@ const media = require('./lib/media');
 const previews = require('./lib/previews');
 const { delay, probeHello, killChildren, statWithTimeout, run, POWERSHELL } = require('./lib/util');
 
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const args = process.argv.slice(2);
 const FOLDER_PICKER = Buffer.from(`
 $ErrorActionPreference = 'Stop'

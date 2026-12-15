@@ -24,7 +24,7 @@ no npm install. no cloud service to sign up for. the server listens on `127.0.0.
 
 ## run it
 
-current build: `0.10.0`.
+current build: `0.10.1`.
 
 you'll need windows 10 or 11, node.js 18+, and a recent chromium browser.
 install `ffmpeg` and `ffprobe` for thumbnails, video details, and playback
@@ -37,8 +37,9 @@ that needs remuxing. managed remotes also need winfsp and a configured
    the launcher uses the c# compiler from .net framework 4.x.
 2. open `Archive.exe`. choose a local folder, an existing mount as a local
    folder, or a remote for the app to mount.
-3. click **check source**, then **connect & scan**. setup saves `config.json`
-   locally. use **rescan** after adding or changing files.
+3. use **browse…** or enter a folder path. for a managed remote, select the
+   remote and a free drive letter. **connect & scan** checks the source and
+   saves `config.json` locally. use **rescan** after adding or changing files.
 4. use [**settings**](screenshots/settings.png) to change the source, browser,
    or player. turn on **hover previews** under **app** to preview cards.
 
@@ -48,6 +49,10 @@ previews first. `node server.js --doctor` checks your setup.
 folder, year, and extension filters work without setup. for custom source and
 series rules, copy [`facets.example.json`](facets.example.json) to `facets.json`
 and edit it. `facets.json` stays local and is not included in release zips.
+
+if nothing matches, clear just the search or just the filters. removing a saved
+view offers **undo** under **saved views**. focus a video's play button and press
+enter or space to play it.
 
 <details>
 <summary>optional video disk cache</summary>
@@ -83,6 +88,11 @@ are in `data\backups\`. use **settings → data & backups** to export or restore
   and `data\logs\startup-error.log`.
 - **missing files:** check the mount in **status**. if you mounted it yourself,
   refresh or restart that mount before rescanning.
+- **library load fails:** use **retry library**. any results still visible are
+  from the last successful load.
+- **saved curation is unavailable:** use **retry curation**. you can still browse
+  and play, but hidden videos may appear and curation changes are paused. if the
+  app asks for a backup, restore it before restarting.
 - **playback fails:** try **open in vlc** from the file details.
 - **state won't save:** check free space and write access to `data\`. export state
   before quitting if the error persists. preserve an unreadable `state.json`
