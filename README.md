@@ -7,14 +7,14 @@ sounds like a brand. it's a folder with a launcher.
 i knew the names. i looked up what they did after i built this.
 
 use one of those if you want a media server. this is for one windows pc and a pile
-of videos on a messy and cluttered `rclone` mount.
+of videos spread across folders and messy `rclone` mounts.
 
 ---
 
 ## if you're still interested
 
-- open a local folder or mount an `rclone` remote read-only. quit unmounts what the app started.
-- browse the folders and filenames you already have. the last scan still opens when the mount is down.
+- combine local folders, existing mounts, and read-only `rclone` remotes. quit unmounts what the app started.
+- browse the folders and filenames you already have. an offline source keeps its last scan without blocking the others.
 - group likely copies across folders, even under different names. pick one to play or download. tags and progress stay with the video when it moves.
 - tag or hide things in bulk and save views, without touching the original files.
 - hover a thumbnail to preview the video. previews are made on demand, not during scans.
@@ -40,8 +40,13 @@ that needs remuxing. managed remotes also need winfsp and a configured
 3. use **browse…** or enter a folder path. for a managed remote, select the
    remote and a free drive letter. **connect & scan** checks the source and
    saves `config.json` locally. use **rescan** after adding or changing files.
-4. use [**settings**](screenshots/settings.png) to change the source, browser,
-   or player. turn on **hover previews** under **app** to preview cards.
+4. use [**settings → library**](screenshots/settings.png) to add, disable, or
+   change sources without restarting. **make main** sets the default copy when
+   a video exists in several sources. turn on **hover previews** under **app**.
+
+use **filters → library source** to narrow the results. source and folder
+filters must match the same copy. playback uses a matching copy. **rescan**
+checks enabled sources and refreshes mounts the app manages.
 
 the preview cache keeps up to 64 mib and removes the least recently used
 previews first. `node server.js --doctor` checks your setup.
@@ -57,8 +62,9 @@ enter or space to play it.
 <details>
 <summary>optional video disk cache</summary>
 
-the managed mount streams without a video disk cache by default. if seeking or
-replay is slow, turn on **settings → library → use disk cache**, then restart.
+managed mounts stream without a video disk cache by default. if seeking or
+replay is slow, edit that remote in **settings → library** and turn on
+**disk cache**. saving reconnects just that drive. finish any downloads first.
 the cache uses `rcloneCacheDir` and targets `5G` unless you set
 `rcloneCacheMaxSize`. open files can push it above that target. the app does
 not delete old cache files or change the cache on an existing mount.
@@ -72,12 +78,22 @@ quit and back up `data\` before replacing program files. keep `config.json`,
 `facets.json`, `data\`, `thumbs\`, `previews\`, and `profile\`. rebuild the launcher
 if `Archive.cs` changed.
 
-if asked to upgrade an older catalog, **reuse previous scan** only for the same
-folder or remote and subfolder. otherwise choose **rebuild**. keep
-`data\library.staging.json` if present so an interrupted scan can resume.
+finish any catalog upgrade before changing sources. if asked, choose **reuse
+previous scan** only for the same folder or remote and subfolder. otherwise
+choose **rebuild**. keep `data\library.staging.json` and any per-source
+staging files so interrupted scans can resume.
 
-favorites, tags, and playback history live in `data\state.json`. daily backups
-are in `data\backups\`. use **settings → data & backups** to export or restore state.
+favorites, tags, and playback history live in `data\state.json`. use
+**settings → data & backups** to export or restore state.
+
+**index backups** restore the video list for matching sources, not the video
+files. re-add a removed source before restoring its list. rescan afterward.
+to undo a restore, use the backup marked **before restore**. backups and
+retained lists contain private filenames. keep `data\backups\` private.
+
+if a scan drops many files, the app keeps the last completed list and asks for
+review. keep it while checking the source, or recheck to confirm what changed.
+neither action deletes files from the source.
 
 </details>
 
