@@ -215,7 +215,7 @@ async function handleState(req, res, p) {
     return sendJson(res, 503, { error: 'Archive is shutting down' });
   }
   if ((method === 'GET' || method === 'HEAD') && (p === '/api/state' || p === '/api/state/export') && store.status().readOnly) {
-    return sendJson(res, 503, { error: 'Saved curation could not be read. Restore a backup, then restart Archive.' });
+    return sendJson(res, 503, { error: 'Archive couldn’t read your favorites, tags and history. Restore a backup, then restart Archive.' });
   }
 
   if (p === '/api/state/export') {

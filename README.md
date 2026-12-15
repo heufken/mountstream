@@ -83,8 +83,11 @@ previous scan** only for the same folder or remote and subfolder. otherwise
 choose **rebuild**. keep `data\library.staging.json` and any per-source
 staging files so interrupted scans can resume.
 
-favorites, tags, and playback history live in `data\state.json`. use
-**settings → data & backups** to export or restore state.
+favorites, tags, and playback history live in `data\state.json`. in
+**settings → data & backups**, **export to file** also saves viewed and hidden
+marks, saved views, and app preferences. **import from file** replaces them.
+**clear** keeps saved views and preferences. import and clear back up the
+current state first. neither changes your sources or video files.
 
 under **settings → data & backups → video list backups**, choose **restore list**
 to restore the list for matching sources, not the video files. re-add a
@@ -123,9 +126,9 @@ backs it up first. adding that source again then needs a fresh scan. rebuild
   refresh or restart that mount before rescanning.
 - **library load fails:** use **retry library**. any results still visible are
   from the last successful load.
-- **saved curation is unavailable:** use **retry curation**. you can still browse
-  and play, but hidden videos may appear and curation changes are paused. if the
-  app asks for a backup, restore it before restarting.
+- **favorites, tags, and history are unavailable:** use **retry loading saved
+  data**. you can still browse and play, but hidden videos may appear and
+  progress won't be saved. if asked for a backup, restore it before restarting.
 - **playback fails:** try **open in vlc** from the file details.
 - **state won't save:** check free space and write access to `data\`. export state
   before quitting if the error persists. preserve an unreadable `state.json`

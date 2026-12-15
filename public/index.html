@@ -130,7 +130,7 @@
     <p class="library-count muted" id="resultInfo" role="status">Connecting to the library source…</p>
     <div class="curation-notice">
       <span id="curationNotice" role="status"></span>
-      <button id="btnRetryCuration" class="btn btn-small" type="button" hidden>Retry curation</button>
+      <button id="btnRetryCuration" class="btn btn-small" type="button" hidden>Retry loading saved data</button>
     </div>
     <div class="library-notice">
       <span id="libraryNotice" role="status"></span>
@@ -491,13 +491,13 @@
 
       <section id="settingsData" class="settings-section" role="tabpanel" aria-labelledby="settingsDataTab" tabindex="0" hidden>
         <h3>Favorites, tags and history</h3>
-        <p class="muted">Export favorites, tags, viewing history and saved views to a JSON file. Import a backup to restore them. Video files and app settings aren’t included.</p>
+        <p class="muted">Export saves your activity to a file, not the videos themselves. It includes seen and hidden marks, saved views, and display and playback preferences. Import replaces all of this.</p>
         <section id="curationActions" aria-label="Backup actions">
           <p id="curationInfo" class="muted"></p>
           <div class="modal-actions">
-            <button id="btnImport" class="btn" type="button">Import</button>
-            <a id="btnExport" class="btn" href="/api/state/export" download>Export</a>
-            <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear curation" aria-haspopup="dialog" disabled>Clear</button>
+            <button id="btnImport" class="btn" type="button">Import from file…</button>
+            <a id="btnExport" class="btn" href="/api/state/export" download>Export to file</a>
+            <button id="curationClear" class="btn btn-danger" type="button" aria-label="Clear favorites, tags and history" aria-haspopup="dialog" disabled>Clear…</button>
             <input id="importFile" type="file" accept="application/json,.json" hidden>
           </div>
           <p id="curationResult" class="muted" role="status"></p>
@@ -583,12 +583,12 @@
     </div>
 
     <dialog id="curationConfirm" class="tagdialog" aria-labelledby="curationConfirmTitle" aria-describedby="curationConfirmText">
-      <h2 id="curationConfirmTitle">Clear curation?</h2>
-      <p id="curationConfirmText">Reset favorites, seen and hidden flags, tags, and playback history for all videos.
-        Archive makes a backup first. Video files, saved views, and preferences stay unchanged.</p>
+      <h2 id="curationConfirmTitle">Clear favorites, tags and history?</h2>
+      <p id="curationConfirmText">Archive will remove all favorites, tags and watch history, including where you stopped watching. Hidden videos will reappear and all videos will be marked unseen.
+        Archive saves a backup first. Your files, saved views and preferences won’t change.</p>
       <form method="dialog" class="modal-actions">
         <button class="btn" value="cancel" autofocus>Cancel</button>
-        <button class="btn btn-danger" value="clear">Clear curation</button>
+        <button class="btn btn-danger" value="clear">Clear</button>
       </form>
     </dialog>
   </dialog>

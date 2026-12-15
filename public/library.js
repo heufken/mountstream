@@ -696,7 +696,7 @@
     hiddenCount.hidden = favoriteCount.hidden = !curationAvailable;
     if (!curationAvailable) {
       curationClear.disabled = true;
-      curationInfo.textContent = 'Saved curation unavailable. Use Retry curation in the library.';
+      curationInfo.textContent = 'Favorites, tags and history are unavailable. Choose Retry loading saved data in the library.';
       return;
     }
     let count = 0;
@@ -709,7 +709,7 @@
       if (item.seen) seen++;
       if (item.hidden) hidden++;
     }
-    curationInfo.textContent = count + (count === 1 ? ' video record' : ' video records') + ' · ' +
+    curationInfo.textContent = 'Saved activity for ' + count + (count === 1 ? ' video' : ' videos') + ' · ' +
       fav + (fav === 1 ? ' favorite' : ' favorites') + ' · ' + seen + ' seen · ' + hidden + ' hidden · ' +
       savedSearches.length + (savedSearches.length === 1 ? ' saved view' : ' saved views');
     curationClear.disabled = count === 0;
@@ -847,7 +847,7 @@
     } catch (_) {
       const reloaded = await loadState();
       apply({ write: false, keepDepth: true });
-      if (reloaded) curationInfo.textContent = 'Could not save curation changes. Saved curation reloaded.';
+      if (reloaded) curationInfo.textContent = 'Could not save your changes. Archive reloaded your last saved data.';
       return false;
     } finally {
       if (changesHidden) setHiddenBusy(false);
@@ -957,7 +957,7 @@
       curationAvailable = false;
     }
     curationNotice.textContent = curationAvailable ? '' :
-      (failure || 'Could not load saved curation.') + ' Hidden videos may appear. Playback progress will not be saved.';
+      (failure || 'Could not load your favorites, tags and history.') + ' Hidden videos may appear. Playback progress will not be saved.';
     retryCuration.hidden = curationAvailable;
     window.ArchivePlayer.setState(curationAvailable ? items : null);
     renderSavedSearches();
@@ -1235,7 +1235,7 @@
     const empty = document.createElement('p');
     empty.className = 'empty';
     if (curationViewBlocked || !videos.length) {
-      empty.textContent = curationViewBlocked ? 'This view needs saved curation. Retry curation to see its results.' : emptyState;
+      empty.textContent = curationViewBlocked ? 'Choose Retry loading saved data to see this view.' : emptyState;
       return empty;
     }
 
@@ -1365,7 +1365,7 @@
       if (!values.length) {
         const none = document.createElement('p');
         none.className = 'facet-none';
-        none.textContent = unavailable ? 'Unavailable until curation loads.' : group.key === 'tag' ? 'No tags' : 'No values';
+        none.textContent = unavailable ? 'Waiting for your saved data.' : group.key === 'tag' ? 'No tags' : 'No values';
         body.append(none);
       } else {
         const limit = expanded[group.key] ? values.length : (group.limit || 30);
@@ -1741,7 +1741,7 @@
     if (retryCuration.hasAttribute('aria-disabled')) return;
     const focused = document.activeElement === retryCuration;
     retryCuration.setAttribute('aria-disabled', 'true');
-    curationNotice.textContent = 'Retrying saved curation…';
+    curationNotice.textContent = 'Loading your saved data…';
     const loaded = await loadState();
     apply({ write: false, keepDepth: true });
     retryCuration.removeAttribute('aria-disabled');
@@ -2149,7 +2149,7 @@
   curationConfirm.addEventListener('close', async () => {
     if (curationConfirm.returnValue !== 'clear') return;
     curationClear.setAttribute('aria-disabled', 'true');
-    curationResult.textContent = 'Backing up and clearing curation…';
+    curationResult.textContent = 'Saving a backup before clearing favorites, tags and history…';
     try {
       const res = await fetch('/api/state/items', { method: 'DELETE', headers: { 'X-Archive': '1' } });
       if (!res.ok) {
@@ -2164,9 +2164,9 @@
       refreshTags();
       window.ArchivePlayer.setState(items);
       apply({ write: false, keepDepth: true });
-      curationResult.textContent = 'Curation cleared. Backup saved.';
+      curationResult.textContent = 'Favorites, tags and history cleared. Backup saved.';
     } catch (e) {
-      curationResult.textContent = 'Could not clear curation: ' + e.message;
+      curationResult.textContent = 'Could not clear favorites, tags and history: ' + e.message;
     } finally {
       curationClear.removeAttribute('aria-disabled');
     }
@@ -2182,10 +2182,10 @@
     try {
       data = JSON.parse(await file.text());
     } catch (_) {
-      window.alert('That file is not valid JSON.');
+      window.alert('Archive couldn’t read this file. Choose a JSON backup of your favorites, tags and history.');
       return;
     }
-    if (!window.confirm('Replace the current curation state with this file?')) return;
+    if (!window.confirm('Import this backup?\n\nThis replaces your favorites, tags, watch history, seen and hidden marks, saved views, and display and playback preferences.\n\nArchive saves a backup first. Your video files and sources won’t change.')) return;
     if (savedViewsBusy) {
       curationResult.textContent = 'Wait for the saved view to finish, then retry the import.';
       return;
