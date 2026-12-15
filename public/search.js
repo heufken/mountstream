@@ -171,6 +171,86 @@
     return out;
   }
 
+  // Show the shortest unique folder suffix; keep remote names and their subpaths intact.
+  function locationNames(labels) {
+    const names = new Map();
+    const counts = new Map();
+    for (const label of labels.values()) {
+      for (let at = label.lastIndexOf('\\'); at > 0; at = label.lastIndexOf('\\', at - 1)) {
+        const suffix = label.slice(at + 1).toLowerCase();
+        if (suffix) counts.set(suffix, (counts.get(suffix) || 0) + 1);
+      }
+    }
+    for (const [id, label] of labels) {
+      let name = label;
+      for (let at = label.lastIndexOf('\\'); at > 0; at = label.lastIndexOf('\\', at - 1)) {
+        const suffix = label.slice(at + 1);
+        if (counts.get(suffix.toLowerCase()) === 1) {
+          name = suffix;
+          break;
+        }
+      }
+      names.set(id, name);
+    }
+    return names;
+  }
+
+  function copyFolder(entry) {
+    if (entry._folder !== undefined) return entry._folder;
+    const rel = entry.rel.replace(/\\/g, '/');
+    const i = rel.lastIndexOf('/');
+    entry._folder = i < 0 ? '(root)' : rel.slice(0, i);
+    return entry._folder;
+  }
+
+  // Exclusions still rule out the entire video. Positive path terms must
+  // describe the same copy as the selected library source and folder.
+  function copyFilter(parsed, pathMode) {
+    const terms = parsed.terms.filter((term) => !term.neg &&
+      (term.field === 'folder' || pathMode && term.kind !== 'field'));
+    if (!terms.length) return null;
+    return (entry) => terms.every((term) =>
+      (term.field === 'folder' ? copyFolder(entry) : entry.rel).toLowerCase().includes(term.value));
+  }
+
+  function matchesCopy(entry, selected, skipKey) {
+    return (skipKey === 'location' || !selected.location.size || selected.location.has(entry.sourceId)) &&
+      (skipKey === 'folder' || !selected.folder.size || selected.folder.has(copyFolder(entry)));
+  }
+
+  function preferredPath(paths, selected) {
+    if (!selected.location.size && !selected.folder.size) return paths[0];
+    for (const entry of paths) if (matchesCopy(entry, selected)) return entry;
+  }
+
+  function countPaths(counts, paths, selected, key) {
+    const seen = paths.length > 1 ? new Set() : null;
+    for (const entry of paths) {
+      if (!matchesCopy(entry, selected, key)) continue;
+      const value = key === 'location' ? entry.sourceId : copyFolder(entry);
+      if (seen?.has(value)) continue;
+      seen?.add(value);
+      counts.set(value, (counts.get(value) || 0) + 1);
+    }
+  }
+
+  function pruneLocations(selected, labels, videos, removedSource) {
+    const before = selected.location.size;
+    for (const id of selected.location) if (!labels.has(id)) selected.location.delete(id);
+    const changed = selected.location.size !== before;
+    if ((!changed && !removedSource) || !selected.folder.size) return changed;
+
+    const missing = new Set(selected.folder);
+    for (const video of videos) {
+      for (const entry of video.paths) {
+        if (matchesCopy(entry, selected, 'folder')) missing.delete(copyFolder(entry));
+        if (!missing.size) return changed;
+      }
+    }
+    for (const folder of missing) selected.folder.delete(folder);
+    return true;
+  }
+
   function lowerName(video) {
     return video._name ?? String(video.name || '').toLowerCase();
   }
@@ -222,5 +302,5 @@
     return out;
   }
 
-  return { parse, matches, highlightRanges, segments, tokenize };
+  return { parse, matches, highlightRanges, segments, tokenize, locationNames, copyFolder, copyFilter, preferredPath, countPaths, pruneLocations };
 });

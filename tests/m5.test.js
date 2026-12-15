@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const store = require('../lib/state');
+const search = require('../public/search');
 
 const ID_A = '0123456789abcdef';
 const ID_B = 'fedcba9876543210';
@@ -92,6 +93,94 @@ test('complete saved views survive import and reload beside legacy queries', (t)
   assert.throws(() => store.patch({ savedSearches: [{ ...savedSearches[1], q: 42 }] }), /"q"/);
   assert.throws(() => store.patch({ savedSearches: [{ name: 'Missing view' }] }), /"q"/);
   assert.deepEqual(store.get().savedSearches, savedSearches);
+});
+
+test('saved source filters keep IDs separate from filename categories and reject source paths', (t) => {
+  const tmp = tempCfg();
+  t.after(tmp.cleanup);
+  store.init(tmp.cfg);
+  const params = new URLSearchParams({ sort: 'location', source: 'Music', folder: 'Shows' });
+  params.append('location', 'a'.repeat(64));
+  params.append('location', 'b'.repeat(64));
+  const savedSearches = [{ name: 'Shows', viewHash: params.toString() }];
+  store.patch({ savedSearches });
+  store.flushSync();
+  store.init(tmp.cfg);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+
+  params.append('location', 'D:\\Private media');
+  const invalid = [{ name: 'Shows', viewHash: params.toString() }];
+  assert.throws(() => store.patch({ savedSearches: invalid }), /source IDs/);
+  assert.throws(() => store.replace({ items: {}, savedSearches: invalid }), /source IDs/);
+  assert.deepEqual(store.get().savedSearches, savedSearches);
+});
+
+test('library source and folder select one copy and count each video once per matching value', () => {
+  const paths = [
+    { sourceId: 'a', rel: 'original.mp4' },
+    { sourceId: 'a', rel: 'Shared/first.mp4' },
+    { sourceId: 'b', rel: 'Shared\\second.mp4' },
+    { sourceId: 'b', rel: 'Shared\\third.mp4' },
+    { sourceId: 'b', rel: 'Only B\\Nested\\last.mp4' },
+  ];
+  const selected = { location: new Set(), folder: new Set() };
+  const counts = (key, copies = paths) => {
+    const result = new Map();
+    search.countPaths(result, copies, selected, key);
+    return Object.fromEntries(result);
+  };
+  assert.equal(search.preferredPath(paths, selected), paths[0]);
+  assert.deepEqual(counts('location'), { a: 1, b: 1 });
+  assert.deepEqual(counts('folder'), { '(root)': 1, Shared: 1, 'Only B/Nested': 1 });
+
+  selected.location.add('b');
+  assert.equal(search.preferredPath(paths, selected), paths[2]);
+  selected.folder.add('(root)');
+  assert.equal(search.preferredPath(paths, selected), undefined);
+  assert.deepEqual(counts('location'), { a: 1 });
+  assert.deepEqual(counts('folder'), { Shared: 1, 'Only B/Nested': 1 });
+
+  selected.folder.add('Only B/Nested');
+  assert.equal(search.preferredPath(paths, selected), paths[4]);
+  assert.deepEqual(counts('location'), { a: 1, b: 1 });
+  selected.location.add('a');
+  assert.equal(search.preferredPath(paths, selected), paths[0]);
+
+  selected.folder.clear();
+  const matches = paths.filter(search.copyFilter(search.parse('folder:shared SECOND'), true));
+  assert.deepEqual(counts('location', matches), { b: 1 });
+  assert.equal(search.preferredPath(matches, selected), paths[2]);
+  selected.location.delete('b');
+  assert.equal(search.preferredPath(matches, selected), undefined);
+  assert.deepEqual(counts('folder', matches), {});
+});
+
+test('source labels distinguish same-named folders without truncating the useful end', () => {
+  const labels = new Map([
+    ['a', 'C:\\Media\\Eastern\\Films'], ['b', 'C:\\Media\\Western\\films'],
+    ['c', 'D:\\Videos\\Home'], ['d', 'Vault:Videos/Home'], ['e', 'E:\\'],
+    ['f', 'C:\\Family\\Videos'], ['g', 'D:\\Family\\Videos'],
+  ]);
+  assert.deepEqual([...search.locationNames(labels).values()], [
+    'Eastern\\Films', 'Western\\films', 'Home', 'Vault:Videos/Home', 'E:\\',
+    'C:\\Family\\Videos', 'D:\\Family\\Videos',
+  ]);
+});
+
+test('removed sources and their orphaned folders cannot trap a restored view', () => {
+  const selected = { location: new Set(['a', 'b']), folder: new Set(['Shared', 'Gone']) };
+  const labels = new Map([['b', 'Archive'], ['c', 'Empty']]);
+  const videos = [{ paths: [{ sourceId: 'b', rel: 'Shared/one.mp4' }] }];
+  assert.equal(search.pruneLocations(selected, labels, videos), true);
+  assert.deepEqual([...selected.location], ['b']);
+  assert.deepEqual([...selected.folder], ['Shared']);
+
+  selected.location.clear();
+  assert.equal(search.pruneLocations(selected, labels, [], true), true);
+  assert.deepEqual([...selected.folder], []);
+  selected.location.add('c');
+  assert.equal(search.pruneLocations(selected, labels, []), false);
+  assert.deepEqual([...selected.location], ['c']);
 });
 
 test('100 large saved views fit the API body limit after migration', (t) => {
