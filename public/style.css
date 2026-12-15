@@ -182,6 +182,7 @@ body:has(dialog[open]) { overflow: hidden; }
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 11px; }
 .facets-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
 .facets-head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+.facet-results { display: none; margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .facet { border-top: 1px solid var(--line); padding: 5px 0; }
 .facet summary { cursor: pointer; font-weight: 600; padding: 5px 4px; }
 .facet-body { max-height: 212px; overflow: auto; padding: 2px 0; }
@@ -209,6 +210,10 @@ body:has(dialog[open]) { overflow: hidden; }
   .grid[data-density="65"] { --columns: 5; }
 }
 .grid .empty { grid-column: 1 / -1; padding: 36px 12px; text-align: center; color: var(--mut); border: 1px dashed var(--line); border-radius: var(--radius); }
+.grid .empty p { margin: 0; overflow-wrap: anywhere; }
+.grid .empty p + p { margin-top: 4px; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
+.empty-actions .btn { min-height: 24px; }
 .vcard { min-width: 0; border-radius: 10px; cursor: pointer; }
 .vthumb { position: relative; isolation: isolate; aspect-ratio: 16 / 9; background: var(--panel); overflow: hidden; border-radius: 10px; }
 .vthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -538,6 +543,10 @@ body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
 @media (max-width: 900px) {
   .layout:has(.facets:not([hidden])) { grid-template: "filters" "results" / minmax(0, 1fr); }
   .facets { max-height: min(55vh, 380px); }
+  .facets-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+  .facets { scroll-padding-block-start: 42px; }
+  .facet-results { display: block; margin-inline-end: auto; }
+  .facets-head > .btn { flex: none; }
   .bulkbar { position: fixed; inset: auto 0 0; justify-content: center; padding-inline: 12px;
     border-top: 1px solid var(--line); }
   .library:has(> .bulkbar:not([hidden])) { padding-block-end: calc(46px + var(--bulk-bar-height, 0px)); }

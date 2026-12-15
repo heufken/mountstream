@@ -1166,11 +1166,7 @@
     renderPos = 0;
     if (view === 'list' && !curationViewBlocked) grid.append(listHead());
     if (curationViewBlocked || !visible.length) {
-      const empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = curationViewBlocked ? 'This view needs saved curation. Retry curation to see its results.' :
-        videos.length ? 'No videos in this view.' : emptyState;
-      grid.append(empty);
+      grid.append(emptyResults());
       sentinel.hidden = true;
       restoreCardFocus(focused);
       return;
@@ -1182,6 +1178,56 @@
   function displayValue(group, value) {
     if (group.key === 'tag') return tagLabels.get(value) || value;
     return group.key === 'ext' ? value.toUpperCase() : value;
+  }
+
+  function emptyResults() {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    if (curationViewBlocked || !videos.length) {
+      empty.textContent = curationViewBlocked ? 'This view needs saved curation. Retry curation to see its results.' : emptyState;
+      return empty;
+    }
+
+    const scope = collection === 'favorite' ? 'Favorites' : collection === 'continue' ? 'Continue watching'
+      : hiddenOnly ? 'Hidden' : dupOnly ? 'Duplicates' : '';
+    const query = q.trim();
+    const filters = [];
+    for (const group of GROUPS) {
+      const values = selected[group.key];
+      if (values.size === 1) filters.push(group.label + ': ' + displayValue(group, values.values().next().value));
+      else if (values.size > 1) filters.push(group.label + ' (' + values.size + ')');
+    }
+    if (query || filters.length) empty.textContent = scope ? 'No matching videos in ' + scope + '.' : 'No matching videos.';
+    else empty.textContent = scope === 'Continue watching' ? 'No videos to continue.'
+      : scope ? 'No ' + (scope === 'Favorites' ? 'favorites' : scope === 'Hidden' ? 'hidden videos' : 'duplicates') + '.' :
+        'No videos in this view.';
+    if (!query && !filters.length && !scope) return empty;
+
+    const panel = document.createElement('div');
+    empty.className = '';
+    panel.className = 'empty';
+    panel.append(empty);
+    if (query || filters.length) {
+      const details = document.createElement('p');
+      details.textContent = [query && 'Search: “' + query + '”', filters.length && 'Filters: ' + filters.join(' · ')].filter(Boolean).join(' — ');
+      panel.append(details);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'empty-actions';
+    const resets = [];
+    if (query) resets.push(['Clear search', clearSearch]);
+    if (filters.length) resets.push(['Clear filters', clearFilters]);
+    if (!resets.length) resets.push(['All videos', openAllVideos]);
+    for (const [label, action] of resets) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-small';
+      button.textContent = label;
+      button.addEventListener('click', action);
+      actions.append(button);
+    }
+    panel.append(actions);
+    return panel;
   }
 
   function syncFilterCount() {
@@ -1198,7 +1244,12 @@
     }
   }
 
+  const facetResults = $('facetResults');
   function renderFacets() {
+    const matches = curationViewBlocked || catalogFailure && libraryRevision < 0 ? 'Results unavailable'
+      : libraryRevision < 0 || grid.hidden ? 'Loading results…'
+        : visible.length.toLocaleString() + (visible.length === 1 ? ' match' : ' matches');
+    if (facetResults.textContent !== matches) facetResults.textContent = matches;
     syncFilterCount();
     if (facets.hidden) return;
     const sidebarTop = facets.scrollTop;
@@ -1609,14 +1660,14 @@
     debounce = setTimeout(() => apply({ write: true }), 80);
   });
 
-  qInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      q = '';
-      qInput.value = '';
-      clearTimeout(debounce);
-      apply({ push: true });
-    }
-  });
+  function clearSearch() {
+    q = qInput.value = '';
+    clearTimeout(debounce);
+    apply({ push: true });
+    qInput.focus();
+  }
+
+  qInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearSearch(); });
 
   document.getElementById('searchForm').addEventListener('submit', (e) => e.preventDefault());
 
@@ -1714,13 +1765,15 @@
   });
 
 
-  allBtn.addEventListener('click', () => {
+  function openAllVideos() {
     q = qInput.value = '';
     selected = emptySelected();
     clearTimeout(debounce);
     if (collection === 'continue') sort = 'path';
     browseCollection('');
-  });
+    focusLibraryControl(allBtn);
+  }
+  allBtn.addEventListener('click', openAllVideos);
   continueBtn.addEventListener('click', () => browseCollection('continue'));
   favoritesBtn.addEventListener('click', () => browseCollection('favorite'));
   hiddenBtn.addEventListener('click', () => browseCollection('hidden'));
@@ -1758,11 +1811,12 @@
     refreshLibrary();
   });
 
-  $('btnClearFilters').addEventListener('click', () => {
+  function clearFilters() {
     selected = emptySelected();
     apply({ push: true });
-    filtersBtn.focus({ preventScroll: true });
-  });
+    focusLibraryControl(filtersBtn);
+  }
+  $('btnClearFilters').addEventListener('click', clearFilters);
 
   facetList.addEventListener('change', (e) => {
     const cb = e.target;
