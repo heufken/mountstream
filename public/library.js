@@ -12,6 +12,8 @@
   const filtersBtn = $('btnFilters');
   const filterCount = $('filterCount');
   const resultInfo = $('resultInfo');
+  const curationNotice = $('curationNotice');
+  const retryCuration = $('btnRetryCuration');
   const libState = $('libState');
   const qInput = $('q');
   const sortEl = $('sort');
@@ -34,6 +36,10 @@
   const bulkTagChoice = $('bulkTagChoice');
   const bulkTags = $('bulkTags');
   const savedList = $('savedList');
+  const savedFeedback = $('savedFeedback');
+  const savedUndoBtn = $('btnUndoSavedView');
+  const saveViewBtn = $('btnSaveSearch');
+  const importBtn = $('btnImport');
   const tagDialog = $('tagDialog');
   const tagTitle = $('tagTitle');
   const tagCurrent = $('tagCurrent');
@@ -86,6 +92,10 @@
   let bulkNoticeMotion;
   let hiddenBusy = false;
   let savedSearches = [];
+  let removedSavedView = null;
+  let savedViewsBusy = false;
+  let curationAvailable = false;
+  let curationViewBlocked = false;
   let tagTarget = null;
   let videos = [];
   let visible = [];
@@ -272,7 +282,15 @@
     btn.setAttribute('aria-label', label);
     if (act === 'fav' || act === 'seen') btn.setAttribute('aria-pressed', String(active));
     if (act === 'tags') btn.setAttribute('aria-haspopup', 'dialog');
-    if (act === 'hide') btn.disabled = hiddenBusy;
+    btn.disabled = act !== 'copies' && (!curationAvailable || act === 'hide' && hiddenBusy);
+    return btn;
+  }
+
+  function playButton(video) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vplay-button';
+    btn.setAttribute('aria-label', 'Play ' + (video.name || 'video'));
     return btn;
   }
 
@@ -399,11 +417,10 @@
   }
 
   function listRow(video) {
-    const item = items[video.id] || {};
+    const item = curationAvailable && items[video.id] || {};
     const paths = Array.isArray(video.paths) ? video.paths : [];
     const el = document.createElement('article');
     el.className = 'vrow' + (selectedIds.has(video.id) ? ' selected' : '');
-    el.tabIndex = 0;
     el.dataset.id = video.id;
     el.title = (video.name || '') + (paths.length ? '\n' + paths.map((p) => p.rel).join('\n') : '');
 
@@ -411,6 +428,7 @@
     pick.type = 'checkbox';
     pick.className = 'vsel';
     pick.checked = selectedIds.has(video.id);
+    pick.disabled = !curationAvailable;
     pick.dataset.id = video.id;
     pick.title = 'Select';
     pick.setAttribute('aria-label', 'Select ' + (video.name || 'video'));
@@ -466,7 +484,7 @@
     );
     if (paths.length > 1) acts.append(actButton('copies', 'Show copies'));
 
-    el.append(pick, thumb, nameWrap,
+    el.append(playButton(video), pick, thumb, nameWrap,
       cell('vrow-cell vrow-ext', video._ext.toUpperCase()),
       cell('vrow-cell vrow-size', fmtSize(video.size)),
       cell('vrow-cell vrow-dur', fmtDuration(video.durationSec) || '—'),
@@ -522,13 +540,11 @@
   }
 
   function card(video) {
-    const item = items[video.id] || {};
+    const item = curationAvailable && items[video.id] || {};
     const paths = Array.isArray(video.paths) ? video.paths : [];
     const el = document.createElement('article');
     el.className = 'vcard' + (selectedIds.has(video.id) ? ' selected' : '');
-    el.tabIndex = 0;
     el.dataset.id = video.id;
-    el.setAttribute('aria-label', 'Play ' + (video.name || 'video'));
     el.title = (video.name || '') + (paths.length ? '\n' + paths.map((p) => p.rel).join('\n') : '');
 
     const thumb = document.createElement('div');
@@ -559,7 +575,7 @@
     const play = document.createElement('span');
     play.className = 'vplay';
     play.append(icon('play'));
-    thumb.append(play);
+    thumb.append(playButton(video), play);
 
     const body = document.createElement('div');
     body.className = 'vbody';
@@ -604,6 +620,7 @@
     pick.type = 'checkbox';
     pick.className = 'vsel';
     pick.checked = selectedIds.has(video.id);
+    pick.disabled = !curationAvailable;
     pick.dataset.id = video.id;
     pick.title = 'Select';
     pick.setAttribute('aria-label', 'Select ' + (video.name || 'video'));
@@ -645,6 +662,12 @@
   }
 
   function updateCurationInfo() {
+    hiddenCount.hidden = favoriteCount.hidden = !curationAvailable;
+    if (!curationAvailable) {
+      curationClear.disabled = true;
+      curationInfo.textContent = 'Saved curation unavailable. Use Retry curation in the library.';
+      return;
+    }
     let count = 0;
     let fav = 0;
     let seen = 0;
@@ -692,10 +715,11 @@
   function restoreCardFocus(focus) {
     const card = focus?.closest('.vcard, .vrow');
     if (!card || focus.isConnected || document.activeElement !== document.body) return;
-    const next = grid.querySelector(`[data-id="${CSS.escape(card.dataset.id)}"][tabindex]`);
+    const next = grid.querySelector(`:scope > [data-id="${CSS.escape(card.dataset.id)}"]`);
     const selector = focus.dataset.act ? `[data-act="${CSS.escape(focus.dataset.act)}"]` :
-      focus.matches('.vsel') ? '.vsel' : focus.matches('.vmore') ? '.vmore' : '';
-    (next && ((selector && next.querySelector(selector)) || next) || qInput).focus({ preventScroll: true });
+      focus.matches('.vsel') ? '.vsel' : focus.matches('.vmore') ? '.vmore' : '.vplay-button';
+    const target = next?.querySelector(selector);
+    (target && !target.disabled ? target : next?.querySelector('.vplay-button') || qInput).focus({ preventScroll: true });
   }
 
   function refreshCards(ids) {
@@ -716,7 +740,7 @@
   }
 
   function syncProgress(thumb, video) {
-    const pos = window.ArchivePlayer.resumePosition(items[video.id]?.pos, video.durationSec);
+    const pos = curationAvailable ? window.ArchivePlayer.resumePosition(items[video.id]?.pos, video.durationSec) : 0;
     const existing = thumb.querySelector('progress');
     if (!pos || !video.durationSec) { existing?.remove(); return; }
     const meter = existing || document.createElement('progress');
@@ -767,6 +791,7 @@
   }
 
   async function savePatches(patches, optimistic = true) {
+    if (!curationAvailable) return false;
     const changes = Object.values(patches);
     if (!changes.length) return false;
     const changesHidden = changes.some((patch) => 'hidden' in patch);
@@ -790,38 +815,61 @@
       }
       return true;
     } catch (_) {
-      await loadState();
-      apply({ write: false });
-      curationInfo.textContent = 'Could not save curation state; reloaded from disk.';
+      const reloaded = await loadState();
+      apply({ write: false, keepDepth: true });
+      if (reloaded) curationInfo.textContent = 'Could not save curation changes. Saved curation reloaded.';
       return false;
     } finally {
       if (changesHidden) setHiddenBusy(false);
     }
   }
 
-  async function patchTop(payload) {
+  function syncSavedViewActions() {
+    saveViewBtn.disabled = !curationAvailable;
+    savedUndoBtn.hidden = !curationAvailable || !removedSavedView;
+    for (const btn of [saveViewBtn, savedUndoBtn, importBtn, ...savedList.querySelectorAll('.saved-del')]) {
+      if (savedViewsBusy) btn.setAttribute('aria-disabled', 'true');
+      else btn.removeAttribute('aria-disabled');
+    }
+  }
+
+  async function saveSavedViews(next, trigger, removed = null) {
+    if (!curationAvailable || savedViewsBusy) return;
+    savedViewsBusy = true;
+    syncSavedViewActions();
+    const restoring = trigger === savedUndoBtn ? removedSavedView : null;
     try {
       const res = await fetch('/api/state', {
         method: 'PATCH',
         headers: { 'X-Archive': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ savedSearches: next }),
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
+      const focused = trigger === document.activeElement;
+      savedSearches = next;
+      removedSavedView = removed;
+      savedFeedback.textContent = removed ? 'Saved view removed.' : restoring ? 'Saved view restored.' : 'View saved.';
+      renderSavedSearches();
+      if (focused && removed) savedUndoBtn.focus();
+      else if (focused && restoring) savedList.children[restoring.index]?.querySelector('.saved-name').focus();
     } catch (_) {
-      await loadState();
-      apply({ write: false });
-      curationInfo.textContent = 'Could not save curation state; reloaded from disk.';
+      savedFeedback.textContent = restoring ? 'Could not restore the saved view. Try Undo again.' :
+        removed ? 'Could not remove the saved view. Try again.' : 'Could not save the view. Try again.';
+    } finally {
+      savedViewsBusy = false;
+      syncSavedViewActions();
     }
   }
 
   function renderSavedSearches() {
     savedList.textContent = '';
     updateCurationInfo();
-    if (!savedSearches.length) {
+    if (!curationAvailable || !savedSearches.length) {
       const none = document.createElement('p');
       none.className = 'facet-none';
-      none.textContent = 'No saved searches.';
+      none.textContent = curationAvailable ? 'No saved views.' : 'Saved views unavailable.';
       savedList.append(none);
+      syncSavedViewActions();
       return;
     }
     savedSearches.forEach((entry, index) => {
@@ -847,31 +895,47 @@
       del.type = 'button';
       del.className = 'saved-del';
       del.textContent = '×';
-      del.title = 'Remove saved search';
-      del.setAttribute('aria-label', 'Remove saved search ' + entry.name);
+      del.title = 'Remove saved view';
+      del.setAttribute('aria-label', 'Remove saved view ' + entry.name);
       del.addEventListener('click', () => {
-        savedSearches.splice(index, 1);
-        renderSavedSearches();
-        patchTop({ savedSearches });
+        const next = savedSearches.slice();
+        next.splice(index, 1);
+        saveSavedViews(next, del, { entry, index });
       });
       row.append(name, del);
       savedList.append(row);
     });
+    syncSavedViewActions();
   }
 
   async function loadState() {
+    let failure = '';
     try {
       const res = await fetch('/api/state', { cache: 'no-store' });
-      if (!res.ok) return;
+      if (!res.ok) {
+        failure = (await res.json().catch(() => null))?.error || '';
+        throw new Error('HTTP ' + res.status);
+      }
       const data = await res.json();
+      if (!data?.items || Array.isArray(data.items) || typeof data.items !== 'object' ||
+          !Array.isArray(data.savedSearches)) throw new Error('Invalid curation response');
       for (const id of Object.keys(items)) delete items[id];
-      if (data.items) Object.assign(items, data.items);
-      savedSearches = Array.isArray(data.savedSearches) ? data.savedSearches : [];
-      window.ArchivePlayer.setState(items);
-      renderSavedSearches();
-      refreshTags();
-      updateCurationInfo();
-    } catch (_) { /* curation state is optional for viewing */ }
+      Object.assign(items, data.items);
+      savedSearches = data.savedSearches;
+      curationAvailable = true;
+    } catch (_) {
+      curationAvailable = false;
+    }
+    curationNotice.textContent = curationAvailable ? '' :
+      (failure || 'Could not load saved curation.') + ' Hidden videos may appear. Playback progress will not be saved.';
+    retryCuration.hidden = curationAvailable;
+    window.ArchivePlayer.setState(curationAvailable ? items : null);
+    renderSavedSearches();
+    if (curationAvailable) refreshTags();
+    else if (tagDialog.open) tagDialog.close();
+    setHiddenBusy(hiddenBusy);
+    updateBulkBar();
+    return curationAvailable;
   }
 
   function renderTagCurrent() {
@@ -1008,6 +1072,7 @@
     if (n === 0 && bulkMenu.matches(':popover-open')) bulkMenu.hidePopover();
     bulkControls.hidden = n === 0;
     bulkBar.hidden = bulkControls.hidden && bulkNotice.hidden;
+    bulkActionsBtn.disabled = !curationAvailable;
     const label = n + ' selected';
     if (bulkCount.textContent !== label) bulkCount.textContent = label;
   }
@@ -1021,8 +1086,9 @@
 
   function setHiddenBusy(busy) {
     hiddenBusy = busy;
-    bulkHideBtn.disabled = bulkUnhideBtn.disabled = bulkUndoBtn.disabled = bulkDismissBtn.disabled = busy;
-    for (const btn of grid.querySelectorAll('button[data-act="hide"]')) btn.disabled = busy;
+    bulkDismissBtn.disabled = busy;
+    bulkHideBtn.disabled = bulkUnhideBtn.disabled = bulkUndoBtn.disabled = busy || !curationAvailable;
+    for (const btn of grid.querySelectorAll('button[data-act="hide"]')) btn.disabled = bulkHideBtn.disabled;
   }
 
   function showBulkNotice(message = '') {
@@ -1036,6 +1102,7 @@
   }
 
   async function changeBulkHidden(ids, hidden, trigger, clear = false) {
+    if (!curationAvailable) return;
     if (hiddenBusy || !ids.length) return;
     const focused = document.activeElement === trigger;
     showBulkNotice(hidden ? 'Hiding videos…' : 'Restoring videos…');
@@ -1089,11 +1156,12 @@
     grid.className = view === 'list' ? 'grid list' : 'grid';
     applyDensity();
     renderPos = 0;
-    if (view === 'list') grid.append(listHead());
-    if (!visible.length) {
+    if (view === 'list' && !curationViewBlocked) grid.append(listHead());
+    if (curationViewBlocked || !visible.length) {
       const empty = document.createElement('p');
       empty.className = 'empty';
-      empty.textContent = videos.length ? 'No videos in this view.' : emptyState;
+      empty.textContent = curationViewBlocked ? 'This view needs saved curation. Retry curation to see its results.' :
+        videos.length ? 'No videos in this view.' : emptyState;
       grid.append(empty);
       sentinel.hidden = true;
       restoreCardFocus(focused);
@@ -1137,8 +1205,9 @@
     for (const [i, group] of GROUPS.entries()) {
       const oldFacet = previous[i];
       const restoreFocus = oldFacet?.focused;
+      const unavailable = curationViewBlocked || !curationAvailable && group.key === 'tag';
       const counts = new Map();
-      for (const video of queryMatches) {
+      for (const video of unavailable ? [] : queryMatches) {
         if (!passesFacets(video, group.key)) continue;
         if (group.key === 'folder') {
           for (const folder of video.folders) counts.set(folder, (counts.get(folder) || 0) + 1);
@@ -1155,7 +1224,7 @@
         if (!value) continue;
         counts.set(value, (counts.get(value) || 0) + 1);
       }
-      for (const value of selected[group.key]) {
+      for (const value of unavailable ? [] : selected[group.key]) {
         if (!counts.has(value)) counts.set(value, 0);
       }
 
@@ -1184,7 +1253,7 @@
       if (!values.length) {
         const none = document.createElement('p');
         none.className = 'facet-none';
-        none.textContent = group.key === 'tag' ? 'No tags' : 'No values';
+        none.textContent = unavailable ? 'Unavailable until curation loads.' : group.key === 'tag' ? 'No tags' : 'No values';
         body.append(none);
       } else {
         const limit = expanded[group.key] ? values.length : (group.limit || 30);
@@ -1273,6 +1342,7 @@
   }
 
   function updateFavoriteCount() {
+    if (!curationAvailable) return;
     let count = 0;
     for (const video of videos) {
       const item = items[video.id];
@@ -1407,9 +1477,12 @@
     const options = opts || {};
     const started = performance.now();
     parsed = S.parse(q);
+    curationViewBlocked = !curationAvailable && (Boolean(collection) || hiddenOnly || sort === 'recent' || selected.tag.size > 0 ||
+      parsed.terms.some((term) => term.field === 'tag' ||
+        term.field === 'is' && term.values.some((value) => /^(fav|seen|unseen|hidden)$/.test(value))));
     syncCollections();
     const search = { pathMode, items, showHidden: hiddenOnly };
-    queryMatches = videos.filter((video) =>
+    queryMatches = grid.hidden || curationViewBlocked ? [] : videos.filter((video) =>
       (collection !== 'continue' || canResume(video)) &&
       (collection !== 'favorite' || items[video.id]?.fav) &&
       (!hiddenOnly || items[video.id]?.hidden) &&
@@ -1420,7 +1493,12 @@
     visible = list;
     renderGrid(options.keepDepth);
     renderFacets();
-    updateInfo(performance.now() - started);
+    if (!grid.hidden) {
+      if (curationViewBlocked) {
+        resultInfo.textContent = 'Results unavailable';
+        resultInfo.removeAttribute('title');
+      } else updateInfo(performance.now() - started);
+    }
     if (options.write !== false) writeHash(options.push ? 'push' : 'replace');
   }
 
@@ -1481,6 +1559,19 @@
       libraryLoading = false;
     }
   }
+
+  retryCuration.addEventListener('click', async () => {
+    if (retryCuration.hasAttribute('aria-disabled')) return;
+    const focused = document.activeElement === retryCuration;
+    retryCuration.setAttribute('aria-disabled', 'true');
+    curationNotice.textContent = 'Retrying saved curation…';
+    const loaded = await loadState();
+    apply({ write: false, keepDepth: true });
+    retryCuration.removeAttribute('aria-disabled');
+    if (loaded && focused && (document.activeElement === retryCuration || document.activeElement === document.body)) {
+      $('libraryTitle').focus({ preventScroll: true });
+    }
+  });
 
   qInput.addEventListener('input', () => {
     q = qInput.value;
@@ -1627,7 +1718,7 @@
             : scan === 'error' || scan === 'stalled' ? 'Could not finish the scan. Open Status for details.'
               : scan === 'done' ? 'No supported videos found in this folder.'
                 : 'No videos indexed yet. Use Rescan to check your source.';
-    const empty = !videos.length && grid.querySelector('.empty');
+    const empty = !curationViewBlocked && !videos.length && grid.querySelector('.empty');
     if (empty && empty.textContent !== emptyState) empty.textContent = emptyState;
     if (s.previews) {
       previewsInfo = s.previews;
@@ -1678,7 +1769,7 @@
     }
     const btn = e.target.closest('button[data-act]');
     if (btn) {
-      if (btn.disabled) return;
+      if (btn.disabled || !curationAvailable && btn.dataset.act !== 'copies') return;
       const cardEl = btn.closest('.vcard, .vrow');
       if (!cardEl) return;
       const id = cardEl.dataset.id;
@@ -1698,21 +1789,16 @@
     }
     if (e.target.closest('.vsel')) return;
     const cardEl = e.target.closest('.vcard, .vrow');
-    if (cardEl) playFromLibrary(cardEl.dataset.id);
+    if (cardEl) {
+      cardEl.querySelector('.vplay-button').focus({ preventScroll: true });
+      playFromLibrary(cardEl.dataset.id);
+    }
   });
 
   grid.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && openCardActions) {
-      openCardActions.focus();
-      closeCardActions();
-      return;
-    }
-    if (e.key !== 'Enter') return;
-    if (document.body.classList.contains('privacy-on')) return;
-    const cardEl = e.target.closest('.vcard, .vrow');
-    if (!cardEl || e.target !== cardEl) return;
-    e.preventDefault();
-    playFromLibrary(cardEl.dataset.id);
+    if (e.key !== 'Escape' || !openCardActions) return;
+    openCardActions.focus();
+    closeCardActions();
   });
 
   // The player patches curation state; keep cards and facet counts in step.
@@ -1735,7 +1821,7 @@
 
   bulkBar.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-bulk]');
-    if (!btn || btn.disabled) return;
+    if (!btn || btn.disabled || !curationAvailable) return;
     const ids = Array.from(selectedIds);
     if (!ids.length) return;
     const kind = btn.dataset.bulk;
@@ -1822,7 +1908,16 @@
     tagTarget = null;
   });
 
-  document.getElementById('btnSaveSearch').addEventListener('click', () => {
+  savedUndoBtn.addEventListener('click', () => {
+    if (!removedSavedView) return;
+    const { entry, index } = removedSavedView;
+    const next = savedSearches.slice();
+    next.splice(index, 0, entry);
+    saveSavedViews(next, savedUndoBtn);
+  });
+
+  saveViewBtn.addEventListener('click', () => {
+    if (!curationAvailable || savedViewsBusy) return;
     const name = window.prompt('Name for this saved view:', q.trim() || 'Library view');
     if (!name) return;
     const clean = name.trim().slice(0, 80);
@@ -1833,15 +1928,15 @@
       return;
     }
     const entry = { name: clean, viewHash };
-    const index = savedSearches.findIndex((saved) => saved.name.toLowerCase() === clean.toLowerCase());
-    if (index >= 0) savedSearches[index] = entry;
-    else if (savedSearches.length < 100) savedSearches.push(entry);
+    const next = savedSearches.slice();
+    const index = next.findIndex((saved) => saved.name.toLowerCase() === clean.toLowerCase());
+    if (index >= 0) next[index] = entry;
+    else if (next.length < 100) next.push(entry);
     else {
       window.alert('Remove a saved search before saving another view.');
       return;
     }
-    renderSavedSearches();
-    patchTop({ savedSearches });
+    saveSavedViews(next, saveViewBtn);
   });
 
   const curationResult = $('curationResult');
@@ -1877,7 +1972,7 @@
     }
   });
 
-  document.getElementById('btnImport').addEventListener('click', () => importFile.click());
+  importBtn.addEventListener('click', () => { if (!savedViewsBusy) importFile.click(); });
 
   importFile.addEventListener('change', async () => {
     const file = importFile.files && importFile.files[0];
@@ -1891,6 +1986,12 @@
       return;
     }
     if (!window.confirm('Replace the current curation state with this file?')) return;
+    if (savedViewsBusy) {
+      curationResult.textContent = 'Wait for the saved view to finish, then retry the import.';
+      return;
+    }
+    savedViewsBusy = true;
+    syncSavedViewActions();
     // Drop redundant queries before upload so older exports can fit the request limit.
     if (Array.isArray(data?.savedSearches)) {
       for (const entry of data.savedSearches) {
@@ -1908,11 +2009,16 @@
         throw new Error(failure && failure.error ? failure.error : 'HTTP ' + res.status);
       }
       undoHiddenIds = [];
+      removedSavedView = null;
+      savedFeedback.textContent = '';
       showBulkNotice();
       await loadState();
       apply({ write: false });
     } catch (e) {
       window.alert('Import failed: ' + e.message);
+    } finally {
+      savedViewsBusy = false;
+      syncSavedViewActions();
     }
   });
 

@@ -208,6 +208,9 @@ async function handleState(req, res, p) {
   if (shuttingDown && method !== 'GET' && method !== 'HEAD') {
     return sendJson(res, 503, { error: 'Archive is shutting down' });
   }
+  if ((method === 'GET' || method === 'HEAD') && (p === '/api/state' || p === '/api/state/export') && store.status().readOnly) {
+    return sendJson(res, 503, { error: 'Saved curation could not be read. Restore a backup, then restart Archive.' });
+  }
 
   if (p === '/api/state/export') {
     if (method !== 'GET' && method !== 'HEAD') return sendText(res, 405, 'Method not allowed');

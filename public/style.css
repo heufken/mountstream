@@ -119,6 +119,9 @@ body:has(dialog[open]) { overflow: hidden; }
 .library { min-width: 0; padding-block: 24px 46px; }
 .library h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.1; letter-spacing: -.05em; font-weight: 600; }
 .library-count { margin: 2px 0 12px; font-size: 13px; }
+.curation-notice:has(> button:not([hidden])) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  margin-block-end: 12px; color: var(--warn); }
+.curation-notice .btn, .saved-feedback .btn, .saved-del { min-height: 24px; }
 .catalog-upgrade { margin-block: 12px; padding: 12px 16px; border: 1px solid var(--line);
   border-inline-start: 2px solid var(--warn); border-radius: var(--radius-sm); background: var(--panel); }
 .catalog-upgrade h2 { margin: 0; font-size: 16px; }
@@ -241,12 +244,16 @@ body:has(dialog[open]) { overflow: hidden; }
 .vacts .vact:hover, .vmore:hover { color: white; background: #282b30; border-color: #ffffff78; }
 .vacts .vact.on { color: #f2a93b; border-color: #a97639; }
 .vthumb .vsel { position: absolute; top: 10px; left: 8px; z-index: 5; margin: 0; width: 16px; height: 16px; accent-color: var(--acc); }
+.vplay-button { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; border-radius: inherit;
+  background: transparent; cursor: pointer; }
+.vplay-button:focus-visible { outline-offset: -3px; }
+.vthumb > .vplay-button { z-index: 3; }
 .vplay { position: absolute; inset: 50% auto auto 50%; z-index: 3; translate: -50% -50%; width: 38px; height: 38px;
   display: grid; place-items: center; border-radius: 50%; color: #14100a; background: #f2a93b; }
 .vmore { display: none; }
 .vcard :is(.vacts, .vplay, .vsel) { opacity: 0; pointer-events: none; }
-.vcard:is(:focus-visible, :has(:focus-visible), .actions-open) :is(.vacts, .vsel), .vcard.selected .vsel { opacity: 1; pointer-events: auto; }
-.vcard:focus-visible .vplay { opacity: 1; }
+.vcard:is(:has(:focus-visible), .actions-open) :is(.vacts, .vsel), .vcard.selected .vsel { opacity: 1; pointer-events: auto; }
+.vcard:has(.vplay-button:focus-visible) .vplay { opacity: 1; }
 .vcard.selected .vthumb { outline: 2px solid var(--acc); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
   .vcard :is(.vacts, .vplay, .vsel) { transition: opacity 125ms ease; }
@@ -255,9 +262,9 @@ body:has(dialog[open]) { overflow: hidden; }
   .vcard:hover .vname, .vrow:hover .vrow-title { color: var(--acc); }
   @media (prefers-reduced-motion: no-preference) {
     .vcard .vplay { scale: .95; transition: opacity 125ms ease, scale 150ms var(--ease-out); }
-    .vcard:is(:hover, :focus-visible) .vplay { scale: 1; }
+    .vcard:is(:hover, :has(.vplay-button:focus-visible)) .vplay { scale: 1; }
   }
-  .vcard:is(:focus-visible, :has(:focus-visible)) :is(.vacts, .vplay, .vsel) { transition: none; }
+  .vcard:has(:focus-visible) :is(.vacts, .vplay, .vsel) { transition: none; }
 }
 @media (hover: none), (pointer: coarse) {
   .vmore { display: grid; place-items: center; position: absolute; top: 6px; right: 6px; z-index: 5; min-width: 34px; min-height: 34px; }
@@ -280,13 +287,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .lhead-btn { font: inherit; background: none; border: 0; color: inherit; text-align: left;
   cursor: pointer; padding: 2px 0; text-transform: inherit; letter-spacing: inherit; }
 .lhead-btn:hover { color: var(--fg); }
-.vrow { padding: 6px 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius-sm);
+.vrow { position: relative; padding: 6px 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius-sm);
   cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   .vrow:hover { background: var(--panel); }
 }
 .vrow.selected { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--acc); }
-.vrow:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.vrow :is(.vsel, .vrow-acts) { position: relative; z-index: 2; }
 .vrow-thumb { width: 48px; height: 27px; border-radius: 5px; overflow: hidden; background: #000; position: relative; }
 .vrow-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .vrow-thumb.noimg::after { content: attr(data-ext); position: absolute; inset: 0; display: grid; place-items: center;
@@ -328,9 +335,12 @@ body.blur-thumbs :is(.vcard, .vrow):is(:focus-visible, :has(:focus-visible)) {
   background: transparent; color: var(--fg); border: 0; border-radius: 4px; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-name:hover { background: var(--line); }
-.saved-del { font: inherit; font-size: 14px; line-height: 1; padding: 0 4px; background: transparent;
+.saved-del { font: inherit; font-size: 14px; line-height: 1; min-width: 24px; padding: 0 4px; background: transparent;
   color: var(--mut); border: 0; cursor: pointer; border-radius: 4px; }
-.saved-del:hover { color: var(--bad); }
+.saved-del:hover:not([aria-disabled="true"]) { color: var(--bad); }
+.saved-del[aria-disabled="true"] { opacity: .55; cursor: default; }
+.saved-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--mut); font-size: 12px; }
+.saved-feedback:has(span:not(:empty)) { padding-block: 4px; }
 
 .bulkbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px;
   z-index: 5; padding-block: 8px; background: var(--bg); color: var(--mut); }

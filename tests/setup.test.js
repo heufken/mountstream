@@ -160,3 +160,30 @@ test('older catalog waits for an explicit upgrade choice before publishing', { s
   assert.equal(catalog.videos[id].durationSec, 21);
   assert.equal((await request('/api/rescan?legacy=rebuild', 'POST')).status, 409);
 });
+
+test('unreadable curation is unavailable, not an empty state or backup', { timeout: 9000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-state-read-'));
+  const port = await freePort();
+  const { launch, request, stop } = archiveFixture(t, root, port);
+  const file = path.join(root, 'data', 'state.json');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, '{');
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({
+    port, rcPort: port === 47832 ? 47833 : 47832, sourceMode: '',
+  }));
+  await launch();
+  for (const route of ['/api/state', '/api/state/export']) {
+    const response = await request(route);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /restore a backup, then restart/i);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), '{');
+
+  await stop();
+  const restored = { items: {}, savedSearches: [{ name: 'Favorites', q: 'is:fav' }] };
+  fs.writeFileSync(file, JSON.stringify(restored));
+  await launch();
+  const response = await request('/api/state');
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).savedSearches, restored.savedSearches);
+});

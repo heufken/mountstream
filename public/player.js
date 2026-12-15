@@ -51,7 +51,7 @@
   let current = null;
   let copy = '';
   let item = null;
-  let stateItems = Object.create(null);
+  let stateItems = null;
   let vlcAvailable = false;
   let duration = 0;
   let baseOffset = 0;
@@ -447,7 +447,7 @@
 
   function setState(items) {
     stateItems = items;
-    if (current) item = stateItems[current.id] || null;
+    if (current) item = stateItems?.[current.id] || null;
   }
 
   window.addEventListener('archive:prefs', () => {
@@ -482,7 +482,7 @@
   }
 
   function patchItem(patch) {
-    if (!current) return;
+    if (!current || !stateItems) return;
     emitState(patch);
     item = stateItems[current.id] || null;
     fetch('/api/state/' + current.id, {
@@ -607,7 +607,7 @@
   function loadCurrent() {
     current = queue[index];
     if (!current) return;
-    item = stateItems[current.id] || {};
+    item = stateItems?.[current.id] || {};
     duration = Number(current.durationSec) || 0;
     titleEl.textContent = current.name || '(untitled)';
     queueEl.textContent = (index + 1) + ' of ' + queue.length;
@@ -782,7 +782,7 @@
 
   function restoreLibraryFocus() {
     const target = lastFocus?.isConnected && lastFocus !== document.body ? lastFocus
-      : document.querySelector('#grid [data-id="' + CSS.escape(lastFocusId) + '"][tabindex]');
+      : document.querySelector('#grid > [data-id="' + CSS.escape(lastFocusId) + '"] .vplay-button');
     (target || document.getElementById('q')).focus({ preventScroll: true });
   }
 
