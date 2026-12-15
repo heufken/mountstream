@@ -11,6 +11,23 @@ const previews = require('../lib/previews');
 
 const ID = '0123456789abcdef';
 
+test('an in-flight stat cannot resolve a source after its drive moved or was removed', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-media-move-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'clip.mp4');
+  fs.writeFileSync(file, 'a');
+  const entry = { sourceId: 'first', rel: 'clip.mp4', mtimeMs: Math.round(fs.statSync(file).mtimeMs) };
+  const video = { id: ID, paths: [entry], size: 1 };
+  let currentRoot;
+  media.init({}, () => ({ videos: { [ID]: video } }), { rootFor: () => currentRoot });
+  for (const replacement of [null, path.join(root, 'other')]) {
+    currentRoot = root;
+    const resolving = media.resolvePath(video, 'first:clip.mp4');
+    currentRoot = replacement;
+    assert.equal(await resolving, null);
+  }
+});
+
 test('stale copies are skipped and unavailable media and previews ask for a rescan', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-media-stale-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
