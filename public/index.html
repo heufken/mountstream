@@ -46,6 +46,11 @@
     </div>
   </header>
 
+  <div id="libraryToast" class="library-toast">
+    <div id="connectedNotice" role="status"></div>
+    <div id="scanNotice" role="status"></div>
+  </div>
+
   <main id="setupLoading" class="setup-shell shell">
     <p id="setupLoadingMessage" class="muted" role="status">Loading your library settings…</p>
     <button id="setupRetry" class="btn" type="button" hidden>Retry</button>
@@ -57,7 +62,7 @@
       <div>
         <p class="setup-kicker">Library setup</p>
         <h1 id="setupTitle" tabindex="-1">Connect your library</h1>
-        <p class="muted">Choose where Archive should look for videos. It indexes them without moving or changing your files.</p>
+        <p class="muted">Start with one folder. Archive finds videos in it and its subfolders without changing your files. Add more folders later in Settings.</p>
       </div>
     </div>
     <form id="setupForm" class="setup-card">
@@ -66,6 +71,7 @@
       <div id="setupFeedback" class="form-feedback" role="status" tabindex="-1"></div>
       <ul id="setupChecks" class="settings-checks" aria-label="Source check results" hidden></ul>
       <div class="modal-actions settings-actions">
+        <button id="setupReload" class="btn" type="button" hidden>Reload sources</button>
         <button class="btn" type="button" data-check-source>Check source</button>
         <button class="btn btn-primary" type="submit">Connect &amp; scan</button>
       </div>
@@ -78,11 +84,11 @@
       <div class="source-choices">
         <label class="source-choice">
           <input type="radio" name="sourceMode" value="local" checked>
-          <span><strong>Local folder</strong><small>On this PC or an existing drive</small></span>
+          <span><strong>Local folder</strong><small>On this PC, a drive or a network share</small></span>
         </label>
         <label class="source-choice">
           <input type="radio" name="sourceMode" value="rclone">
-          <span><strong>Managed remote</strong><small>Archive mounts an existing rclone remote</small></span>
+          <span><strong>Managed rclone</strong><small>Use a remote you’ve set up in rclone</small></span>
         </label>
       </div>
     </fieldset>
@@ -90,13 +96,10 @@
       <div class="settings-field">
         <label>Folder path</label>
         <div class="source-folder">
-          <input class="tag-input" name="sourceRoot" type="text" spellcheck="false" placeholder="D:\Videos">
-          <button class="btn" type="button" data-browse-folder>Browse…</button>
+          <input class="tag-input" name="sourceRoot" type="text" autocomplete="off" spellcheck="false" placeholder="D:\Videos">
+          <button class="btn" type="button" data-browse-folder aria-haspopup="dialog" aria-controls="folderDialog">Browse…</button>
         </div>
-        <div class="source-folder-help">
-          <small data-source-hint>Choose a folder or enter a full Windows or network share path.</small>
-          <div class="form-feedback" data-folder-feedback role="status"></div>
-        </div>
+        <small data-source-hint>Browse or paste a full path, such as <code>D:\Videos</code> or <code>\\server\share</code>.</small>
       </div>
     </div>
     <div class="settings-fields" data-source-mode="rclone" hidden>
@@ -145,6 +148,25 @@
       </div>
     </section>
     <p id="catalogUpgradeError" class="catalog-upgrade-error" role="alert"></p>
+    <section id="catalogReview" class="catalog-upgrade" aria-labelledby="catalogReviewTitle" hidden>
+      <h2 id="catalogReviewTitle" tabindex="-1">Review missing or changed files</h2>
+      <p>Archive kept the previous index. Renamed files also count as missing. Check that the drive or remote is available before removing entries.</p>
+      <fieldset id="catalogReviewList" class="settings-controls" aria-labelledby="catalogReviewTitle"></fieldset>
+      <p id="catalogReviewBusy" class="muted" role="status" hidden>Wait for the scan to finish before deciding.</p>
+    </section>
+    <template id="catalogReviewRow">
+      <div class="catalog-review-row">
+        <div>
+          <strong data-review-source></strong>
+          <p data-review-counts></p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" data-review-action="keep">Keep previous index</button>
+          <button type="button" class="btn btn-danger" data-review-action="apply" aria-haspopup="dialog">Recheck and remove…</button>
+        </div>
+      </div>
+    </template>
+    <p id="catalogReviewError" class="catalog-upgrade-error" role="alert"></p>
     <div class="library-bar">
       <div class="collections" role="group" aria-label="Collections">
         <button id="btnAll" class="btn" type="button" aria-pressed="true">All videos</button>
@@ -319,10 +341,53 @@
     </details>
   </dialog>
 
+  <dialog id="settingsConfirm" class="tagdialog" aria-labelledby="settingsConfirmTitle" aria-describedby="settingsConfirmText">
+    <h2 id="settingsConfirmTitle"></h2>
+    <p id="settingsConfirmText"></p>
+    <label id="settingsKeepIndexOption" class="settings-toggle" hidden>
+      <input type="checkbox" id="settingsKeepIndex">
+      <span><strong>Keep this index for a faster return</strong><small>Archive can reuse the index if you add the same location again. Leave unchecked to clear it.</small></span>
+    </label>
+    <form method="dialog" class="modal-actions settings-actions">
+      <button class="btn" value="cancel" autofocus>Cancel</button>
+      <button id="settingsConfirmAction" class="btn btn-danger" value="confirm"></button>
+    </form>
+  </dialog>
+
+  <dialog id="folderDialog" class="status-panel folder-dialog" aria-labelledby="folderTitle">
+    <div class="status-head">
+      <h2 id="folderTitle">Choose a folder</h2>
+      <button id="folderDrives" class="btn" type="button">Drives</button>
+    </div>
+    <form id="folderForm">
+      <label for="folderPath">Folder path</label>
+      <div class="source-folder">
+        <input id="folderPath" class="tag-input" type="text" spellcheck="false" autocomplete="off" autofocus placeholder="D:\Videos or \\server\share">
+        <button id="folderGo" class="btn" type="submit">Go</button>
+      </div>
+    </form>
+    <div class="modal-actions">
+      <button id="folderUp" class="btn" type="button" disabled>Up one level</button>
+      <div id="folderFeedback" class="form-feedback" role="status"></div>
+      <button id="folderRetry" class="btn" type="button" hidden>Retry</button>
+    </div>
+    <div id="folderList" class="folder-list" role="group" aria-label="Drives and folders"></div>
+    <template id="folderRow">
+      <button type="button" class="option">
+        <bdi></bdi>
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#chevron"/></svg>
+      </button>
+    </template>
+    <div class="modal-actions settings-actions">
+      <button id="folderCancel" class="btn" type="button">Cancel</button>
+      <button id="folderChoose" class="btn btn-primary" type="button" disabled>Use this folder</button>
+    </div>
+  </dialog>
+
   <dialog id="settingsPanel" class="status-panel settings-panel" aria-labelledby="settingsTitle">
     <div class="status-head">
       <h2 id="settingsTitle">Settings</h2>
-      <form method="dialog"><button class="btn" autofocus>Done</button></form>
+      <button id="settingsDone" type="button" class="btn" autofocus>Done</button>
     </div>
     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
       <button id="settingsLibraryTab" role="tab" type="button" aria-controls="settingsLibrary" aria-selected="true">Library</button>
@@ -334,34 +399,59 @@
       <form id="settingsForm">
         <fieldset id="settingsControls" class="settings-controls" disabled>
           <section id="settingsLibrary" class="settings-section" role="tabpanel" aria-labelledby="settingsLibraryTab" tabindex="0">
-            <h3>Library source</h3>
-            <p id="settingsMountState" class="settings-health muted" role="status"></p>
-            <dl id="settingsSourceSummary" class="settings-summary kv" hidden>
-              <dt>In use</dt><dd id="settingsActiveSource"></dd>
-              <dt>Saved</dt><dd id="settingsSavedSource"></dd>
-            </dl>
-            <p id="settingsRestart" class="settings-notice" hidden>Restart Archive to use the saved source or disk cache settings.</p>
             <p id="settingsConfigError" class="settings-notice" hidden></p>
-            <div data-source-fields></div>
-            <button class="btn" type="button" data-check-source>Check source</button>
+            <fieldset id="settingsSourceManager" class="settings-controls settings-source-manager" aria-label="Manage library sources" hidden>
+              <div class="status-head">
+                <h3>Library sources</h3>
+                <button id="settingsAddSource" class="btn btn-primary" type="button">Add source</button>
+              </div>
+              <p id="settingsSourcesEmpty" class="muted" hidden>No sources yet. Add a folder to start finding videos.</p>
+              <p id="settingsSourcesDisabled" class="settings-notice" hidden>All sources are disabled. Enable one to see its videos.</p>
+              <ul id="settingsSourceList" class="settings-source-list" role="list" aria-label="Library sources"></ul>
+              <p id="settingsSourceHint" class="muted">Disable a source to hide its videos without losing the saved list. The main source is the first choice for videos with multiple copies.</p>
+            </fieldset>
+            <template id="settingsSourceRow">
+              <li>
+                <div>
+                  <strong data-source-target></strong>
+                  <p class="settings-health" data-source-meta></p>
+                  <p data-source-status></p>
+                  <details hidden><summary>Details</summary><p></p></details>
+                </div>
+                <div class="modal-actions">
+                  <button class="btn" type="button" data-source-action="edit">Edit</button>
+                  <button class="btn" type="button" data-source-action="toggle">Disable</button>
+                  <button class="btn" type="button" data-source-action="main">Make main</button>
+                  <button class="btn btn-danger" type="button" data-source-action="remove" aria-haspopup="dialog">Remove</button>
+                </div>
+              </li>
+            </template>
+            <fieldset id="settingsSourceEditor" class="settings-controls settings-source-editor" hidden disabled>
+              <h3 id="settingsSourceEditorTitle" tabindex="-1"></h3>
+              <div data-source-fields></div>
+              <p id="settingsTargetWarning" class="settings-notice" hidden>Changing the location replaces this source’s videos in the library. Your files stay where they are.</p>
+              <button class="btn" type="button" data-check-source>Check source</button>
+            </fieldset>
           </section>
 
           <section id="settingsPlayback" class="settings-section" role="tabpanel" aria-labelledby="settingsPlaybackTab" tabindex="0" hidden>
-            <h3>Playback</h3>
             <label class="settings-field">
-              <span>Default player</span>
+              <span>Play videos with</span>
               <select class="select" name="player" aria-describedby="playerHint vlcAvailability">
-                <option value="built-in">Built-in player</option>
+                <option value="built-in">Archive (built-in player)</option>
                 <option value="vlc">VLC media player</option>
               </select>
+              <small id="playerHint">Use Archive for the queue and to resume where you left off.</small>
             </label>
-            <p id="playerHint" class="muted">Queue and resume are available in the built-in player.</p>
-            <label class="settings-field">
-              <span>VLC executable <small>(optional)</small></span>
-              <input class="tag-input" name="vlcPath" type="text" spellcheck="false" aria-describedby="vlcHint vlcAvailability">
-            </label>
-            <p id="vlcHint" class="muted">To use VLC, enter the full path to <code>vlc.exe</code>.</p>
-            <p id="vlcAvailability" class="muted"></p>
+            <details id="vlcSettings">
+              <summary>VLC location</summary>
+              <label class="settings-field">
+                <span>Path to <code>vlc.exe</code> <small>(optional)</small></span>
+                <input class="tag-input" name="vlcPath" type="text" spellcheck="false" aria-describedby="vlcAvailability">
+                <small id="vlcAvailability"></small>
+              </label>
+            </details>
+            <h3>Built-in player</h3>
             <div class="settings-toggles">
               <label class="settings-toggle"><input name="autoplayNext" type="checkbox"><span><strong>Autoplay next</strong><small>Start the next video when the current one ends.</small></span></label>
               <label class="settings-toggle"><input name="showUpNext" type="checkbox"><span><strong>Show Up Next</strong><small>Show the next video beside the built-in player.</small></span></label>
@@ -369,7 +459,7 @@
           </section>
 
           <section id="settingsApp" class="settings-section" role="tabpanel" aria-labelledby="settingsAppTab" tabindex="0" hidden>
-            <h3>App &amp; privacy</h3>
+            <h3>Thumbnails</h3>
             <div class="settings-toggles">
               <label class="settings-toggle"><input name="blur" type="checkbox"><span><strong>Blur thumbnails</strong><small>Reveal a thumbnail on hover or keyboard focus.</small></span></label>
               <label class="settings-toggle"><input id="chkScrub" name="hoverScrub" type="checkbox" aria-labelledby="settingsHoverTitle" aria-describedby="previewState"><span><strong id="settingsHoverTitle">Hover previews</strong><small id="previewState"></small></span></label>
@@ -381,8 +471,8 @@
                 <option value="custom">Custom browser (app window)</option>
                 <option value="system">System browser (regular tab)</option>
               </select>
+              <small id="browserHint">Applies the next time you open Archive.</small>
             </label>
-            <p id="browserHint" class="muted">Browser changes take effect the next time you launch Archive.</p>
             <p id="systemBrowserWarning" class="settings-notice" hidden>The system browser opens a regular tab. Archive activity may appear in your browser history.</p>
             <label id="settingsBrowserPath" class="settings-field" hidden>
               <span>Browser executable</span>
@@ -398,10 +488,9 @@
       </form>
 
       <section id="settingsData" class="settings-section" role="tabpanel" aria-labelledby="settingsDataTab" tabindex="0" hidden>
-        <h3>Data &amp; backups</h3>
-        <p class="muted">Import or export Archive curation and saved views as JSON. These backups do not contain machine settings or video files.</p>
-        <section aria-labelledby="curationTitle">
-          <h4 id="curationTitle">Curation</h4>
+        <h3>Favorites, tags and history</h3>
+        <p class="muted">Export favorites, tags, viewing history and saved views to a JSON file. Import a backup to restore them. Video files and app settings aren’t included.</p>
+        <section id="curationActions" aria-label="Backup actions">
           <p id="curationInfo" class="muted"></p>
           <div class="modal-actions">
             <button id="btnImport" class="btn" type="button">Import</button>
@@ -411,14 +500,31 @@
           </div>
           <p id="curationResult" class="muted" role="status"></p>
         </section>
+        <section class="catalog-backups" aria-labelledby="catalogBackupsTitle">
+          <div class="status-head">
+            <h3 id="catalogBackupsTitle">Index backups</h3>
+            <button id="catalogBackupsRefresh" class="btn" type="button">Refresh</button>
+          </div>
+          <p class="muted">Archive keeps up to 7 daily backups and 5 before changes. Restore replaces only indexes for matching sources. Files, settings, favorites and history stay unchanged.</p>
+          <div class="modal-actions">
+            <select id="catalogBackup" class="select" aria-label="Index backup" disabled></select>
+            <button id="catalogRestore" class="btn" type="button" aria-haspopup="dialog" disabled>Restore index…</button>
+          </div>
+          <p id="catalogBackupBusy" class="muted" role="status"></p>
+          <p id="catalogBackupFeedback" class="form-feedback" role="status" tabindex="-1"></p>
+        </section>
       </section>
     </div>
     <div class="settings-footer">
+      <div id="settingsNotice" role="status"></div>
       <div id="settingsFeedback" class="form-feedback" role="status" tabindex="-1"></div>
       <ul id="settingsChecks" class="settings-checks" aria-label="Settings check results" tabindex="0" hidden></ul>
       <div class="modal-actions settings-actions">
+        <span id="settingsPending" class="muted" hidden>Unsaved preferences</span>
         <button id="settingsRetry" class="btn" type="button" hidden>Retry loading settings</button>
-        <button id="settingsSave" class="btn btn-primary" type="submit" form="settingsForm" disabled>Save changes</button>
+        <button id="settingsSourcePending" class="btn" type="button" hidden>Return to source edit</button>
+        <button id="settingsCancelSource" class="btn" type="button" hidden>Cancel</button>
+        <button id="settingsSave" class="btn btn-primary" type="submit" form="settingsForm" disabled>Save preferences</button>
       </div>
     </div>
 

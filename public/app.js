@@ -38,6 +38,7 @@
   let quitErrorPending = false;
   let scan = {};
   let scanRequest = '';
+  let scanUnavailable = '';
   let scanRequestError = '';
   let catalogUpgrade = null;
   let scanFeedback = '';
@@ -50,7 +51,7 @@
   const FEEDBACK_MS = 3500;
   const SCAN_RESULTS = {
     done: 'Scan complete', cancelled: 'Scan stopped', interrupted: 'Scan interrupted',
-    stalled: 'Scan stalled', error: 'Scan failed',
+    stalled: 'Scan stalled', error: 'Scan failed', review: 'Index kept',
   };
   const SCAN_PHASES = {
     refresh: 'Refreshing…', enumerate: 'Finding files…', identify: 'Reading files',
@@ -140,13 +141,16 @@
   }
 
   function chipFor(s) {
-    if (s.mount && s.mount.state === 'error') return ['bad', 'Mount error'];
+    if (s.mount?.state === 'error') return ['bad', 'Library unavailable'];
+    if (s.mount?.offline) return ['warn', s.mount.offline + (s.mount.offline === 1 ? ' source offline' : ' sources offline')];
     if (s.state && s.state.lastError) return ['bad', 'State not saved'];
-    if (s.mount && s.mount.refreshWarning) return ['warn', 'Using cached directory list'];
+    if (s.sources?.some((source) => source.review)) return ['warn', 'Review scan'];
+    if (s.mount && s.mount.refreshWarning) return ['warn', 'Directory refresh failed'];
     const m = s.mount ? s.mount.state : '';
     if (m === 'starting') return ['warn', 'Mounting...', true];
     if (m === 'idle') return ['warn', 'Starting...'];
     if (m === 'unconfigured') return ['warn', 'Setup needed'];
+    if (m === 'disabled') return ['warn', 'No sources enabled'];
     if (m === 'stopping') return ['warn', 'Stopping...'];
     if (m === 'mounted') return ['ok', 'Mounted'];
     if (m === 'local') return ['ok', 'Folder ready'];
@@ -216,11 +220,11 @@
     const action = busy ? 'Stop scan' : 'Rescan';
     if (rescanBtn.getAttribute('aria-label') !== action) rescanBtn.setAttribute('aria-label', action);
     rescanBtn.title = !scanStop.hidden ? 'Stop scan' : busy || starting ? label
-      : choiceRequired ? 'Choose how to update your index in the library' : 'Check for new or changed files';
+      : choiceRequired ? 'Choose how to update your index in the library' : scanUnavailable || 'Check for new or changed files';
     rescanBtn.classList.toggle('scan-active', busy || starting || !!scanFeedback);
     rescanBtn.classList.toggle('scan-busy', busy || starting);
     rescanBtn.classList.toggle('scanning', glyph === 'scan-dot');
-    if (stopped || stopping || scanRequest || choiceRequired) rescanBtn.setAttribute('aria-disabled', 'true');
+    if (stopped || stopping || scanRequest || choiceRequired || scanUnavailable) rescanBtn.setAttribute('aria-disabled', 'true');
     else rescanBtn.removeAttribute('aria-disabled');
     if (from) scanCollapse = collapsePill(rescanBtn, from);
   }
@@ -238,6 +242,7 @@
     const summary = scanRequestError === 'start' ? 'Rescan failed'
       : scanRequestError === 'stop' ? 'Could not stop scan' : scan.detail || 'Scanner ready';
     const recovery = scanRequestError === 'stop' ? 'If the scan is still running, try Stop again.'
+      : scan.state === 'review' ? 'Review missing or changed files in Library. Archive kept the previous index.'
       : scanRequestError === 'start' || scan.state === 'error' || scan.state === 'stalled'
         ? 'Check that the library source is available, then try Rescan again.' : '';
     if (scanSummary.textContent !== summary) scanSummary.textContent = summary;
@@ -249,7 +254,7 @@
     const previousState = scan.state;
     scan = s;
     if (s.state !== previousState) {
-      const initialDone = !previousState && s.state === 'done' && scanRequest !== 'start';
+      const initialDone = (!previousState || previousState === 'review') && s.state === 'done' && scanRequest !== 'start';
       scanRequestError = '';
       showScanFeedback(initialDone ? '' : SCAN_RESULTS[s.state] || '');
       if (catalogUpgrade && s.state === 'error') {
@@ -297,6 +302,8 @@
       ['Managed by Archive', s.mount.managed ? 'yes' : 'no'],
       ['Directory refresh', s.mount.refreshWarning || '-'],
     ]);
+    scanUnavailable = s.sources?.some((source) => source.state !== 'disabled') ? ''
+      : s.mount.state === 'error' ? s.mount.detail : 'Add or enable a source in Settings first';
     renderCatalogUpgrade(s.catalogUpgrade);
     renderScan(s.scan);
     window.dispatchEvent(new CustomEvent('archive:status', { detail: s }));
@@ -354,6 +361,26 @@
     }
   }
 
+  function scanNotice(result) {
+    const { state, addedFiles, sourceLabel, firstScan, sourcesFailed } = result;
+    if (coverEl.open || stopped || addedFiles == null) return;
+    const name = sourceLabel?.split(/[\\/]/).filter(Boolean).pop();
+    const count = addedFiles.toLocaleString() + (addedFiles === 1 ? ' new file' : ' new files');
+    let message;
+    if (state === 'done') {
+      if (!addedFiles && (!firstScan || result.filesFound)) return;
+      message = (addedFiles ? count : 'No videos found') + (name ? ' in ' + name : '') + '.';
+    } else if (state === 'review') {
+      message = 'Archive kept the previous index. Review missing or changed files in Library.';
+    } else if (state === 'cancelled') {
+      message = 'Scan stopped. Choose Rescan to continue.';
+    } else {
+      const failure = sourcesFailed > 1 ? sourcesFailed + ' sources could not be scanned.' : 'Scan incomplete.';
+      message = (addedFiles ? count + '. ' : '') + failure + ' Check Settings → Library for details.';
+    }
+    window.dispatchEvent(new CustomEvent('archive:notice', { detail: { state, message, kind: state === 'done' ? 'ok' : 'warn' } }));
+  }
+
   function connect() {
     es = new EventSource('/api/events');
     es.addEventListener('status', (e) => {
@@ -362,7 +389,9 @@
     });
     es.addEventListener('log', (e) => addLog(JSON.parse(e.data)));
     es.addEventListener('scan', (e) => {
-      renderScan(JSON.parse(e.data));
+      const result = JSON.parse(e.data);
+      renderScan(result);
+      scanNotice(result);
     });
     es.addEventListener('shutdown', () => {
       stopWith('Archive is shutting down', 'You can close this window.', 'Stopping...');
